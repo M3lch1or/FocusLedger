@@ -1,0 +1,143 @@
+import Foundation
+
+public struct FocusArea: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var colorHex: String
+    public var createdAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        colorHex: String,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.colorHex = colorHex
+        self.createdAt = createdAt
+    }
+}
+
+public struct FocusSession: Identifiable, Codable, Equatable, Sendable {
+    public var id: UUID
+    public var areaID: UUID
+    public var areaName: String
+    public var areaColorHex: String
+    public var startedAt: Date
+    public var endedAt: Date
+    public var focusedSeconds: TimeInterval
+    public var plannedSeconds: TimeInterval
+    public var completed: Bool
+
+    public init(
+        id: UUID = UUID(),
+        areaID: UUID,
+        areaName: String,
+        areaColorHex: String,
+        startedAt: Date,
+        endedAt: Date,
+        focusedSeconds: TimeInterval,
+        plannedSeconds: TimeInterval,
+        completed: Bool
+    ) {
+        self.id = id
+        self.areaID = areaID
+        self.areaName = areaName
+        self.areaColorHex = areaColorHex
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.focusedSeconds = focusedSeconds
+        self.plannedSeconds = plannedSeconds
+        self.completed = completed
+    }
+}
+
+public enum TimerPhase: String, Codable, Sendable {
+    case idle
+    case focusing
+    case focusPaused
+    case awaitingFocusDecision
+    case resting
+    case restPaused
+    case awaitingRestDecision
+
+    public var isFocusRelated: Bool {
+        switch self {
+        case .focusing, .focusPaused, .awaitingFocusDecision: true
+        default: false
+        }
+    }
+
+    public var isRestRelated: Bool {
+        switch self {
+        case .resting, .restPaused, .awaitingRestDecision: true
+        default: false
+        }
+    }
+}
+
+public struct ActiveRun: Codable, Equatable, Sendable {
+    public var phase: TimerPhase
+    public var areaID: UUID
+    public var areaName: String
+    public var areaColorHex: String
+    public var sessionStartedAt: Date
+    public var segmentStartedAt: Date
+    public var targetEndAt: Date
+    public var accumulatedFocusSeconds: TimeInterval
+    public var pausedRemainingSeconds: TimeInterval
+    public var plannedFocusSeconds: TimeInterval
+    public var restSeconds: TimeInterval
+
+    public init(
+        phase: TimerPhase,
+        areaID: UUID,
+        areaName: String,
+        areaColorHex: String,
+        sessionStartedAt: Date,
+        segmentStartedAt: Date,
+        targetEndAt: Date,
+        accumulatedFocusSeconds: TimeInterval = 0,
+        pausedRemainingSeconds: TimeInterval = 0,
+        plannedFocusSeconds: TimeInterval,
+        restSeconds: TimeInterval
+    ) {
+        self.phase = phase
+        self.areaID = areaID
+        self.areaName = areaName
+        self.areaColorHex = areaColorHex
+        self.sessionStartedAt = sessionStartedAt
+        self.segmentStartedAt = segmentStartedAt
+        self.targetEndAt = targetEndAt
+        self.accumulatedFocusSeconds = accumulatedFocusSeconds
+        self.pausedRemainingSeconds = pausedRemainingSeconds
+        self.plannedFocusSeconds = plannedFocusSeconds
+        self.restSeconds = restSeconds
+    }
+}
+
+public struct AppData: Codable, Equatable, Sendable {
+    public var areas: [FocusArea]
+    public var sessions: [FocusSession]
+    public var selectedAreaID: UUID?
+    public var focusMinutes: Int
+    public var restMinutes: Int
+    public var activeRun: ActiveRun?
+
+    public init(
+        areas: [FocusArea] = [],
+        sessions: [FocusSession] = [],
+        selectedAreaID: UUID? = nil,
+        focusMinutes: Int = 50,
+        restMinutes: Int = 10,
+        activeRun: ActiveRun? = nil
+    ) {
+        self.areas = areas
+        self.sessions = sessions
+        self.selectedAreaID = selectedAreaID
+        self.focusMinutes = focusMinutes
+        self.restMinutes = restMinutes
+        self.activeRun = activeRun
+    }
+}

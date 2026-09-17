@@ -1,0 +1,200 @@
+import AppKit
+import Combine
+import FocusLedgerCore
+import Foundation
+import UserNotifications
+
+enum NotificationService {
+    private static let timerIdentifier = "focus-ledger-current-timer"
+
+    static func requestAuthorization() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    static func schedule(at date: Date, title: String, body: String) {
+        cancelTimerNotification()
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+
+        let interval = max(1, date.timeIntervalSinceNow)
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false)
+        let request = UNNotificationRequest(
+            identifier: timerIdentifier,
+            content: content,
+            trigger: trigger
+        )
+        UNUserNotificationCenter.current().add(request)
+    }
+
+    static func cancelTimerNotification() {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(
+            withIdentifiers: [timerIdentifier]
+        )
+    }
+}
+
+@MainActor
+enum WindowCoordinator {
+    static func hideMainWindow() {
+        NSApp.windows.first(where: isMainWindow)?.orderOut(nil)
+    }
+
+    static func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = NSApp.windows.first(where: isMainWindow) {
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private static func isMainWindow(_ window: NSWindow) -> Bool {
+        window.level == .normal && !window.title.isEmpty
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    private var statusBarController: StatusBarController?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    func configureStatusItem(with model: AppModel) {
+        guard statusBarController == nil else { return }
+        statusBarController = StatusBarController(model: model)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound])
+    }
+}
+
+@MainActor
+private final class StatusBarController: NSObject, NSMenuDelegate {
+    private let statusItem: NSStatusItem
+    private weak var model: AppModel?
+    private var cancellable: AnyCancellable?
+
+    init(model: AppModel) {
+        self.model = model
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        super.init()
+
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
+
+        cancellable = model.objectWillChange.sink { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshButton()
+            }
+        }
+        refreshButton()
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard let model else { return }
+        menu.removeAllItems()
+
+        if let run = model.activeRun {
+            let areaItem = NSMenuItem(title: run.areaName, action: nil, keyEquivalent: "")
+            areaItem.isEnabled = false
+            menu.addItem(areaItem)
+
+            if model.isRunning {
+                let timeItem = NSMenuItem(
+                    title: DurationText.timer(model.remainingSeconds),
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                timeItem.isEnabled = false
+                menu.addItem(timeItem)
+            }
+
+            menu.addItem(.separator())
+            if model.phase == .focusing || model.phase == .resting {
+                menu.addItem(item(title: "暂停", action: #selector(pause)))
+            } else if model.phase == .focusPaused || model.phase == .restPaused {
+                menu.addItem(item(title: "继续", action: #selector(resume)))
+            }
+            menu.addItem(item(title: "打开专注账本", action: #selector(showMainWindow)))
+            menu.addItem(item(title: "中断当前阶段", action: #selector(interruptCurrentPhase)))
+        } else {
+            menu.addItem(item(title: "打开专注账本", action: #selector(showMainWindow)))
+        }
+
+        menu.addItem(.separator())
+        menu.addItem(item(title: "退出专注账本", action: #selector(quit)))
+    }
+
+    private func refreshButton() {
+        guard let button = statusItem.button, let model else { return }
+        button.title = "  \(model.menuBarText)"
+        button.imagePosition = .imageLeading
+        button.image = coloredSymbol(
+            named: model.menuBarSystemImage,
+            color: statusColor(for: model.phase)
+        )
+        button.toolTip = model.activeRun.map { "\($0.areaName) · \(model.menuBarText)" } ?? "专注账本"
+    }
+
+    private func coloredSymbol(named name: String, color: NSColor) -> NSImage? {
+        let sizeConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        let colorConfiguration = NSImage.SymbolConfiguration(paletteColors: [color])
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(sizeConfiguration.applying(colorConfiguration)) else {
+            return nil
+        }
+        image.isTemplate = false
+        return image
+    }
+
+    private func statusColor(for phase: TimerPhase) -> NSColor {
+        switch phase {
+        case .focusing, .awaitingFocusDecision:
+            return .systemRed
+        case .resting, .awaitingRestDecision:
+            return .systemGreen
+        case .focusPaused, .restPaused:
+            return .systemOrange
+        case .idle:
+            return .secondaryLabelColor
+        }
+    }
+
+    private func item(title: String, action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    @objc private func showMainWindow() {
+        WindowCoordinator.showMainWindow()
+    }
+
+    @objc private func pause() {
+        model?.pause()
+    }
+
+    @objc private func resume() {
+        model?.resume()
+    }
+
+    @objc private func interruptCurrentPhase() {
+        model?.interruptCurrentPhase()
+    }
+
+    @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+}
