@@ -2,6 +2,43 @@ import Foundation
 import Testing
 @testable import FocusLedgerCore
 
+private func utcCalendar() -> Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    return calendar
+}
+
+private func moment(
+    _ year: Int,
+    _ month: Int,
+    _ day: Int,
+    _ hour: Int,
+    _ minute: Int = 0,
+    calendar: Calendar
+) -> Date {
+    calendar.date(
+        from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute)
+    )!
+}
+
+private func session(
+    areaID: UUID,
+    startingAt start: Date,
+    minutes: Double,
+    completed: Bool = true
+) -> FocusSession {
+    FocusSession(
+        areaID: areaID,
+        areaName: "算法",
+        areaColorHex: "#0A84FF",
+        startedAt: start,
+        endedAt: start.addingTimeInterval(minutes * 60),
+        focusedSeconds: minutes * 60,
+        plannedSeconds: minutes * 60,
+        completed: completed
+    )
+}
+
 @Test func durationFormatting() {
     #expect(DurationText.timer(5) == "00:05")
     #expect(DurationText.timer(65) == "01:05")
@@ -10,37 +47,91 @@ import Testing
 }
 
 @Test func dailyStatisticsGroupByArea() {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-    let day = Date(timeIntervalSince1970: 1_700_000_000)
+    let calendar = utcCalendar()
+    let day = moment(2023, 11, 14, 0, calendar: calendar)
     let areaID = UUID()
     let sessions = [
-        FocusSession(
-            areaID: areaID,
-            areaName: "算法",
-            areaColorHex: "#0A84FF",
-            startedAt: day,
-            endedAt: day.addingTimeInterval(1_800),
-            focusedSeconds: 1_800,
-            plannedSeconds: 3_000,
-            completed: false
-        ),
-        FocusSession(
-            areaID: areaID,
-            areaName: "算法",
-            areaColorHex: "#0A84FF",
-            startedAt: day.addingTimeInterval(3_600),
-            endedAt: day.addingTimeInterval(6_600),
-            focusedSeconds: 3_000,
-            plannedSeconds: 3_000,
-            completed: true
-        ),
+        session(areaID: areaID, startingAt: moment(2023, 11, 14, 9, calendar: calendar), minutes: 30, completed: false),
+        session(areaID: areaID, startingAt: moment(2023, 11, 14, 14, calendar: calendar), minutes: 50),
     ]
 
-    let summaries = FocusStatistics.summaries(on: day, from: sessions, calendar: calendar)
+    let summaries = FocusStatistics.summaries(
+        on: day,
+        from: sessions,
+        dayStartHour: 5,
+        calendar: calendar
+    )
     #expect(summaries.count == 1)
     #expect(summaries.first?.focusedSeconds == 4_800)
-    #expect(FocusStatistics.total(on: day, from: sessions, calendar: calendar) == 4_800)
+    #expect(FocusStatistics.total(on: day, from: sessions, dayStartHour: 5, calendar: calendar) == 4_800)
+}
+
+@Test func lateNightSessionsCountTowardPreviousDay() {
+    let calendar = utcCalendar()
+    let day = moment(2023, 11, 14, 0, calendar: calendar)
+    let areaID = UUID()
+
+    let sessions = [
+        session(areaID: areaID, startingAt: moment(2023, 11, 14, 9, calendar: calendar), minutes: 50),
+        // Past midnight, still part of the 14th because the boundary is 05:00.
+        session(areaID: areaID, startingAt: moment(2023, 11, 15, 1, 30, calendar: calendar), minutes: 50),
+        // One minute before the rollover, still the 14th.
+        session(areaID: areaID, startingAt: moment(2023, 11, 15, 4, 59, calendar: calendar), minutes: 30),
+    ]
+
+    let listed = FocusStatistics.sessions(
+        on: day,
+        from: sessions,
+        dayStartHour: 5,
+        calendar: calendar
+    )
+    #expect(listed.count == 3)
+    #expect(Set(listed.map(\.startedAt)) == Set(sessions.map(\.startedAt)))
+
+    // 05:00 sharp belongs to the next day.
+    let boundarySession = session(
+        areaID: areaID,
+        startingAt: moment(2023, 11, 15, 5, calendar: calendar),
+        minutes: 20
+    )
+    #expect(FocusStatistics.sessions(on: day, from: [boundarySession], dayStartHour: 5, calendar: calendar).isEmpty)
+
+    // And nothing leaks into the day before.
+    let previousDay = moment(2023, 11, 13, 0, calendar: calendar)
+    #expect(FocusStatistics.sessions(on: previousDay, from: sessions, dayStartHour: 5, calendar: calendar).isEmpty)
+}
+
+@Test func midnightBoundaryKeepsLateNightWithItsCalendarDay() {
+    let calendar = utcCalendar()
+    let areaID = UUID()
+    let sessions = [
+        session(areaID: areaID, startingAt: moment(2023, 11, 15, 1, 30, calendar: calendar), minutes: 40)
+    ]
+
+    let sameCalendarDay = moment(2023, 11, 15, 0, calendar: calendar)
+    #expect(FocusStatistics.sessions(on: sameCalendarDay, from: sessions, dayStartHour: 0, calendar: calendar).count == 1)
+
+    let previousDay = moment(2023, 11, 14, 0, calendar: calendar)
+    #expect(FocusStatistics.sessions(on: previousDay, from: sessions, dayStartHour: 0, calendar: calendar).isEmpty)
+}
+
+@Test func dayWindowFollowsConfiguredBoundary() {
+    let calendar = utcCalendar()
+    let label = moment(2023, 11, 14, 0, calendar: calendar)
+
+    let window = FocusStatistics.interval(ofLedgerDay: label, dayStartHour: 5, calendar: calendar)
+    #expect(window.start == moment(2023, 11, 14, 5, calendar: calendar))
+    #expect(window.end == moment(2023, 11, 15, 5, calendar: calendar))
+
+    // ledgerDay(of:) is the inverse of the label: every moment maps into a window
+    // that contains it.
+    let lateNight = moment(2023, 11, 15, 1, 30, calendar: calendar)
+    let mappedDay = FocusStatistics.ledgerDay(of: lateNight, dayStartHour: 5, calendar: calendar)
+    #expect(mappedDay == moment(2023, 11, 14, 0, calendar: calendar))
+
+    let mappedWindow = FocusStatistics.interval(ofLedgerDay: mappedDay, dayStartHour: 5, calendar: calendar)
+    #expect(mappedWindow.start <= lateNight)
+    #expect(lateNight < mappedWindow.end)
 }
 
 @Test func jsonStoreRoundTrip() throws {
@@ -50,7 +141,7 @@ import Testing
 
     let store = JSONAppDataStore(fileURL: file)
     let area = FocusArea(name: "科研", colorHex: "#BF5AF2")
-    let value = AppData(areas: [area], selectedAreaID: area.id)
+    let value = AppData(areas: [area], selectedAreaID: area.id, dayStartHour: 4)
     try store.save(value)
 
     let loaded = try store.load()
@@ -58,5 +149,17 @@ import Testing
     #expect(loaded.areas.first?.id == area.id)
     #expect(loaded.areas.first?.name == "科研")
     #expect(loaded.selectedAreaID == area.id)
+    #expect(loaded.dayStartHour == 4)
     #expect(abs((loaded.areas.first?.createdAt.timeIntervalSince1970 ?? 0) - area.createdAt.timeIntervalSince1970) < 0.001)
+}
+
+@Test func legacyDataWithoutBoundaryStillLoads() throws {
+    let legacy = Data(#"{"areas":[],"sessions":[],"focusMinutes":40,"restMinutes":5}"#.utf8)
+    let decoded = try JSONDecoder().decode(AppData.self, from: legacy)
+    #expect(decoded.dayStartHour == DayBoundary.defaultStartHour)
+    #expect(decoded.focusMinutes == 40)
+    #expect(decoded.restMinutes == 5)
+
+    let outOfRange = Data(#"{"dayStartHour":99}"#.utf8)
+    #expect(try JSONDecoder().decode(AppData.self, from: outOfRange).dayStartHour == 23)
 }

@@ -117,12 +117,25 @@ public struct ActiveRun: Codable, Equatable, Sendable {
     }
 }
 
+/// The moment a statistics day rolls over, expressed as an hour of the day.
+///
+/// With the default of 05:00, a session that runs past midnight still belongs to
+/// the day it was started; a session started at 01:30 lands on the previous day.
+public enum DayBoundary {
+    public static let defaultStartHour = 5
+
+    public static func clamp(_ hour: Int) -> Int {
+        min(23, max(0, hour))
+    }
+}
+
 public struct AppData: Codable, Equatable, Sendable {
     public var areas: [FocusArea]
     public var sessions: [FocusSession]
     public var selectedAreaID: UUID?
     public var focusMinutes: Int
     public var restMinutes: Int
+    public var dayStartHour: Int
     public var activeRun: ActiveRun?
 
     public init(
@@ -131,6 +144,7 @@ public struct AppData: Codable, Equatable, Sendable {
         selectedAreaID: UUID? = nil,
         focusMinutes: Int = 50,
         restMinutes: Int = 10,
+        dayStartHour: Int = DayBoundary.defaultStartHour,
         activeRun: ActiveRun? = nil
     ) {
         self.areas = areas
@@ -138,6 +152,33 @@ public struct AppData: Codable, Equatable, Sendable {
         self.selectedAreaID = selectedAreaID
         self.focusMinutes = focusMinutes
         self.restMinutes = restMinutes
+        self.dayStartHour = DayBoundary.clamp(dayStartHour)
         self.activeRun = activeRun
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case areas
+        case sessions
+        case selectedAreaID
+        case focusMinutes
+        case restMinutes
+        case dayStartHour
+        case activeRun
+    }
+
+    /// Decoded field by field so that files written before a field existed still
+    /// load, instead of failing and taking the whole history with them.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        areas = try container.decodeIfPresent([FocusArea].self, forKey: .areas) ?? []
+        sessions = try container.decodeIfPresent([FocusSession].self, forKey: .sessions) ?? []
+        selectedAreaID = try container.decodeIfPresent(UUID.self, forKey: .selectedAreaID)
+        focusMinutes = try container.decodeIfPresent(Int.self, forKey: .focusMinutes) ?? 50
+        restMinutes = try container.decodeIfPresent(Int.self, forKey: .restMinutes) ?? 10
+        dayStartHour = DayBoundary.clamp(
+            try container.decodeIfPresent(Int.self, forKey: .dayStartHour)
+                ?? DayBoundary.defaultStartHour
+        )
+        activeRun = try container.decodeIfPresent(ActiveRun.self, forKey: .activeRun)
     }
 }

@@ -13,22 +13,52 @@ struct StatisticsView: View {
         model.dailySessions(on: model.statisticsDate)
     }
 
+    private var dayRangeText: String {
+        let window = model.ledgerInterval(for: model.statisticsDate)
+        let start = Self.rangeFormatter.string(from: window.start)
+        let end = Self.rangeFormatter.string(from: window.end)
+        return "\(start) — \(end)"
+    }
+
+    /// Shows the date too when the session ran past midnight, so a 01:30 record
+    /// listed under the previous day does not read as a mistake.
+    private func timeText(for session: FocusSession) -> String {
+        let sameCalendarDay = Calendar.current.isDate(
+            session.startedAt,
+            inSameDayAs: model.statisticsDate
+        )
+        return session.startedAt.formatted(
+            date: sameCalendarDay ? .omitted : .abbreviated,
+            time: .shortened
+        )
+    }
+
+    private static let rangeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "M月d日 HH:mm"
+        return formatter
+    }()
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                HStack {
+                HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("每日统计").font(.largeTitle.bold())
-                        Text("查看一天内的总专注时间和各领域分布。")
+                        Text("本日范围：\(dayRangeText)")
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    DatePicker(
-                        "日期",
-                        selection: $model.statisticsDate,
-                        displayedComponents: .date
-                    )
-                    .labelsHidden()
+                    VStack(alignment: .trailing, spacing: 10) {
+                        DatePicker(
+                            "日期",
+                            selection: $model.statisticsDate,
+                            displayedComponents: .date
+                        )
+                        .labelsHidden()
+                        DayBoundaryPicker()
+                    }
                 }
 
                 TotalCard(seconds: model.dailyTotal(on: model.statisticsDate))
@@ -70,7 +100,7 @@ struct StatisticsView: View {
                                     .frame(width: 10, height: 10)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(session.areaName).fontWeight(.medium)
-                                    Text(session.startedAt.formatted(date: .omitted, time: .shortened))
+                                    Text(timeText(for: session))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -94,6 +124,27 @@ struct StatisticsView: View {
             .padding(32)
         }
         .navigationTitle("每日统计")
+    }
+}
+
+private struct DayBoundaryPicker: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("每天从")
+            Picker("统计日分界", selection: $model.dayStartHour) {
+                ForEach(0..<24, id: \.self) { hour in
+                    Text(String(format: "%02d:00", hour)).tag(hour)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            Text("起算")
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .help("跨过凌晨的专注会按这个分界计入前一天")
     }
 }
 

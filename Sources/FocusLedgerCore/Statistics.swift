@@ -16,22 +16,70 @@ public struct AreaSummary: Identifiable, Equatable, Sendable {
 }
 
 public enum FocusStatistics {
+    /// The day a moment is accounted to, normalized to that day's midnight.
+    ///
+    /// A moment before the boundary hour is accounted to the previous day, so at
+    /// a 05:00 boundary anything up to 04:59:59 belongs to the prior date.
+    public static func ledgerDay(
+        of moment: Date,
+        dayStartHour: Int,
+        calendar: Calendar = .current
+    ) -> Date {
+        let shifted = calendar.date(
+            byAdding: .hour,
+            value: -DayBoundary.clamp(dayStartHour),
+            to: moment
+        ) ?? moment
+        return calendar.startOfDay(for: shifted)
+    }
+
+    /// The absolute interval covered by a day label, as `[start, end)`.
+    ///
+    /// `day` is the label rather than a moment: any date whose midnight identifies
+    /// the day works, which is what a `DatePicker` hands back. With a 05:00
+    /// boundary the label `2023-11-14` covers `2023-11-14 05:00 ..< 2023-11-15 05:00`.
+    public static func interval(
+        ofLedgerDay day: Date,
+        dayStartHour: Int,
+        calendar: Calendar = .current
+    ) -> DateInterval {
+        let midnight = calendar.startOfDay(for: day)
+        let start = calendar.date(
+            byAdding: .hour,
+            value: DayBoundary.clamp(dayStartHour),
+            to: midnight
+        ) ?? midnight
+        let end = calendar.date(byAdding: .day, value: 1, to: start)
+            ?? start.addingTimeInterval(86_400)
+        return DateInterval(start: start, end: end)
+    }
+
     public static func sessions(
         on day: Date,
         from sessions: [FocusSession],
+        dayStartHour: Int,
         calendar: Calendar = .current
     ) -> [FocusSession] {
-        sessions
-            .filter { calendar.isDate($0.startedAt, inSameDayAs: day) }
+        let window = interval(ofLedgerDay: day, dayStartHour: dayStartHour, calendar: calendar)
+        return sessions
+            .filter { session in
+                session.startedAt >= window.start && session.startedAt < window.end
+            }
             .sorted { $0.startedAt > $1.startedAt }
     }
 
     public static func summaries(
         on day: Date,
         from sessions: [FocusSession],
+        dayStartHour: Int,
         calendar: Calendar = .current
     ) -> [AreaSummary] {
-        let daily = self.sessions(on: day, from: sessions, calendar: calendar)
+        let daily = self.sessions(
+            on: day,
+            from: sessions,
+            dayStartHour: dayStartHour,
+            calendar: calendar
+        )
         let grouped = Dictionary(grouping: daily) { session in
             SummaryKey(
                 areaID: session.areaID,
@@ -54,10 +102,16 @@ public enum FocusStatistics {
     public static func total(
         on day: Date,
         from sessions: [FocusSession],
+        dayStartHour: Int,
         calendar: Calendar = .current
     ) -> TimeInterval {
-        self.sessions(on: day, from: sessions, calendar: calendar)
-            .reduce(0) { $0 + $1.focusedSeconds }
+        self.sessions(
+            on: day,
+            from: sessions,
+            dayStartHour: dayStartHour,
+            calendar: calendar
+        )
+        .reduce(0) { $0 + $1.focusedSeconds }
     }
 
     private struct SummaryKey: Hashable {

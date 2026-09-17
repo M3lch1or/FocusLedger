@@ -67,6 +67,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    var dayStartHour: Int {
+        get { data.dayStartHour }
+        set {
+            let clamped = DayBoundary.clamp(newValue)
+            guard clamped != data.dayStartHour else { return }
+            data.dayStartHour = clamped
+            persistAndPublish()
+        }
+    }
+
     var isRunning: Bool {
         switch phase {
         case .focusing, .focusPaused, .resting, .restPaused: true
@@ -295,15 +305,32 @@ final class AppModel: ObservableObject {
     }
 
     func dailySessions(on day: Date) -> [FocusSession] {
-        FocusStatistics.sessions(on: day, from: data.sessions)
+        FocusStatistics.sessions(
+            on: day,
+            from: data.sessions,
+            dayStartHour: data.dayStartHour
+        )
     }
 
     func dailySummaries(on day: Date) -> [AreaSummary] {
-        FocusStatistics.summaries(on: day, from: data.sessions)
+        FocusStatistics.summaries(
+            on: day,
+            from: data.sessions,
+            dayStartHour: data.dayStartHour
+        )
     }
 
     func dailyTotal(on day: Date) -> TimeInterval {
-        FocusStatistics.total(on: day, from: data.sessions)
+        FocusStatistics.total(
+            on: day,
+            from: data.sessions,
+            dayStartHour: data.dayStartHour
+        )
+    }
+
+    /// The absolute time span the given day label covers under the current boundary.
+    func ledgerInterval(for day: Date) -> DateInterval {
+        FocusStatistics.interval(ofLedgerDay: day, dayStartHour: data.dayStartHour)
     }
 
     private func startTicker() {
