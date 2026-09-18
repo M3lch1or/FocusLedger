@@ -126,6 +126,10 @@ struct StatisticsView: View {
             .padding(32)
         }
         .navigationTitle("每日统计")
+        .onAppear {
+            // The app may run for days; the stats page always opens on today.
+            model.statisticsDate = Date()
+        }
     }
 }
 
