@@ -130,6 +130,26 @@ public enum FocusStatistics {
         .reduce(0) { $0 + $1.focusedSeconds }
     }
 
+    /// Total focus time per ledger day across the whole history, keyed by the
+    /// day label (its midnight). Sessions past midnight fold into the day they
+    /// belong to under the boundary, just like the per-day statistics.
+    public static func dailyTotals(
+        from sessions: [FocusSession],
+        dayStartHour: Int,
+        calendar: Calendar = .current
+    ) -> [Date: TimeInterval] {
+        var totals: [Date: TimeInterval] = [:]
+        for session in sessions {
+            let day = ledgerDay(
+                of: session.startedAt,
+                dayStartHour: dayStartHour,
+                calendar: calendar
+            )
+            totals[day, default: 0] += session.focusedSeconds
+        }
+        return totals
+    }
+
     /// Focus totals per hour across a ledger day, ordered from the boundary
     /// hour so the series reads chronologically through the day. A session
     /// lands in the bucket of the wall-clock hour it started in, matching how
