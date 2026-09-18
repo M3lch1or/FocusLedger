@@ -332,14 +332,6 @@ final class AppModel: ObservableObject {
         )
     }
 
-    /// Ledger-day totals across the whole history, keyed by the day label.
-    func dailyTotals() -> [Date: TimeInterval] {
-        FocusStatistics.dailyTotals(
-            from: data.sessions,
-            dayStartHour: data.dayStartHour
-        )
-    }
-
     /// The absolute time span the given day label covers under the current boundary.
     func ledgerInterval(for day: Date) -> DateInterval {
         FocusStatistics.interval(ofLedgerDay: day, dayStartHour: data.dayStartHour)

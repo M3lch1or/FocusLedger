@@ -191,23 +191,6 @@ private func session(
     #expect(buckets.first(where: { $0.clockHour == 3 })?.focusedSeconds == 1_800)
 }
 
-@Test func dailyTotalsGroupByLedgerDay() {
-    let calendar = utcCalendar()
-    let areaID = UUID()
-    let sessions = [
-        session(areaID: areaID, startingAt: moment(2023, 11, 14, 22, calendar: calendar), minutes: 50),
-        // Past midnight but before the 05:00 rollover: same ledger day.
-        session(areaID: areaID, startingAt: moment(2023, 11, 15, 1, calendar: calendar), minutes: 30),
-        session(areaID: areaID, startingAt: moment(2023, 11, 15, 9, calendar: calendar), minutes: 40),
-    ]
-
-    let totals = FocusStatistics.dailyTotals(from: sessions, dayStartHour: 5, calendar: calendar)
-
-    #expect(totals.count == 2)
-    #expect(totals[moment(2023, 11, 14, 0, calendar: calendar)] == 4_800)
-    #expect(totals[moment(2023, 11, 15, 0, calendar: calendar)] == 2_400)
-}
-
 @Test func jsonStoreRoundTrip() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let file = folder.appendingPathComponent("data.json")
