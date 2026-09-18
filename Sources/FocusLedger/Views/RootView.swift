@@ -6,12 +6,24 @@ struct RootView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $model.selectedPage) {
-                Label("计时", systemImage: "timer")
-                    .tag(AppModel.Page.timer)
-                Label("每日统计", systemImage: "chart.bar.xaxis")
-                    .tag(AppModel.Page.statistics)
-                Label("领域", systemImage: "square.grid.2x2")
-                    .tag(AppModel.Page.areas)
+                Label {
+                    Text("计时")
+                } icon: {
+                    Image(systemName: "timer").foregroundStyle(Color.brand)
+                }
+                .tag(AppModel.Page.timer)
+                Label {
+                    Text("每日统计")
+                } icon: {
+                    Image(systemName: "chart.bar.xaxis").foregroundStyle(.purple)
+                }
+                .tag(AppModel.Page.statistics)
+                Label {
+                    Text("领域")
+                } icon: {
+                    Image(systemName: "square.grid.2x2").foregroundStyle(.orange)
+                }
+                .tag(AppModel.Page.areas)
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
         } detail: {

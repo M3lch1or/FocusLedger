@@ -9,22 +9,27 @@ struct TimerPageView: View {
             VStack(spacing: 28) {
                 switch model.phase {
                 case .idle:
-                    idleContent
+                    idleContent.transition(pageTransition)
                 case .focusing, .focusPaused:
-                    activeFocusContent
+                    activeFocusContent.transition(pageTransition)
                 case .awaitingFocusDecision:
-                    focusDecisionContent
+                    focusDecisionContent.transition(pageTransition)
                 case .resting, .restPaused:
-                    activeRestContent
+                    activeRestContent.transition(pageTransition)
                 case .awaitingRestDecision:
-                    restDecisionContent
+                    restDecisionContent.transition(pageTransition)
                 }
             }
             .frame(maxWidth: 620)
             .padding(40)
             .frame(maxWidth: .infinity)
+            .animation(.snappy(duration: 0.35), value: model.phase)
         }
         .navigationTitle("计时")
+    }
+
+    private var pageTransition: AnyTransition {
+        .opacity.combined(with: .scale(scale: 0.97))
     }
 
     private var idleContent: some View {
@@ -68,8 +73,9 @@ struct TimerPageView: View {
                 title: model.activeRun?.areaName ?? "专注中",
                 subtitle: model.phase == .focusPaused ? "专注已暂停" : "保持专注，完成眼前这一件事。"
             )
-            CountdownCard(
+            ProgressRingCard(
                 text: DurationText.timer(model.remainingSeconds),
+                progress: model.timerProgress,
                 tint: .red,
                 caption: "已专注 \(DurationText.readable(model.currentFocusedSeconds))"
             )
@@ -94,7 +100,8 @@ struct TimerPageView: View {
             PageHeading(
                 icon: "checkmark.circle.fill",
                 title: "专注时间已到",
-                subtitle: "\(model.activeRun?.areaName ?? "本轮")已专注 \(DurationText.readable(model.currentFocusedSeconds))。"
+                subtitle: "\(model.activeRun?.areaName ?? "本轮")已专注 \(DurationText.readable(model.currentFocusedSeconds))。",
+                pulsesIcon: true
             )
             HStack(spacing: 12) {
                 Button("再专注 5 分钟", systemImage: "plus.circle") {
@@ -122,8 +129,9 @@ struct TimerPageView: View {
                 title: "休息一下",
                 subtitle: model.phase == .restPaused ? "休息已暂停" : "离开屏幕、活动一下身体。"
             )
-            CountdownCard(
+            ProgressRingCard(
                 text: DurationText.timer(model.remainingSeconds),
+                progress: model.timerProgress,
                 tint: .green,
                 caption: "休息时间不计入专注统计"
             )
@@ -148,7 +156,8 @@ struct TimerPageView: View {
             PageHeading(
                 icon: "sparkles",
                 title: "休息时间已到",
-                subtitle: "可以调整下面的设置，也可以直接沿用上一轮。"
+                subtitle: "可以调整下面的设置，也可以直接沿用上一轮。",
+                pulsesIcon: true
             )
             if model.areas.isEmpty {
                 Text("请先创建一个领域。")
@@ -217,6 +226,7 @@ private struct TimerConfigurationView: View {
         }
         .padding(22)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .hoverLift()
     }
 }
 
@@ -278,12 +288,14 @@ private struct PageHeading: View {
     let icon: String
     let title: String
     let subtitle: String
+    var pulsesIcon = false
 
     var body: some View {
         VStack(spacing: 10) {
             Image(systemName: icon)
                 .font(.system(size: 36))
                 .foregroundStyle(.tint)
+                .symbolEffect(.pulse, options: .repeating, isActive: pulsesIcon)
             Text(title).font(.largeTitle.bold())
             Text(subtitle)
                 .foregroundStyle(.secondary)
@@ -292,21 +304,39 @@ private struct PageHeading: View {
     }
 }
 
-private struct CountdownCard: View {
+private struct ProgressRingCard: View {
     let text: String
+    let progress: Double
     let tint: Color
     let caption: String
 
     var body: some View {
-        VStack(spacing: 12) {
-            Text(text)
-                .font(.system(size: 66, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(tint)
-            Text(caption).foregroundStyle(.secondary)
+        VStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .stroke(tint.opacity(0.12), lineWidth: 12)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(
+                        LinearGradient(colors: [tint.opacity(0.75), tint], startPoint: .top, endPoint: .bottom),
+                        style: StrokeStyle(lineWidth: 12, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .animation(.linear(duration: 0.25), value: progress)
+                Text(text)
+                    .font(.system(size: 40, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(
+                        LinearGradient(colors: [tint, tint.opacity(0.72)], startPoint: .top, endPoint: .bottom)
+                    )
+            }
+            .frame(width: 232, height: 232)
+            Text(caption)
+                .foregroundStyle(.secondary)
         }
-        .padding(.vertical, 30)
+        .padding(.vertical, 28)
         .frame(maxWidth: .infinity)
-        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 20))
+        .background(tint.opacity(0.06), in: RoundedRectangle(cornerRadius: 20))
+        .hoverLift()
     }
 }

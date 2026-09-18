@@ -9,6 +9,7 @@ struct FocusLedgerApp: App {
         Window("专注账本", id: "main") {
             RootView()
                 .environmentObject(model)
+                .tint(Color.brand)
                 .frame(minWidth: 780, minHeight: 520)
                 .onAppear {
                     appDelegate.configureStatusItem(with: model)

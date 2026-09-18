@@ -79,6 +79,7 @@ struct StatisticsView: View {
                                 y: .value("领域", summary.areaName)
                             )
                             .foregroundStyle(Color(hex: summary.colorHex))
+                            .cornerRadius(6)
                             .annotation(position: .trailing) {
                                 Text(DurationText.readable(summary.focusedSeconds))
                                     .font(.caption)
@@ -89,6 +90,7 @@ struct StatisticsView: View {
                         .frame(height: max(180, CGFloat(summaries.count) * 48))
                         .padding(20)
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                        .hoverLift()
                     }
 
                     VStack(alignment: .leading, spacing: 12) {
@@ -156,16 +158,28 @@ private struct TotalCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("总专注时间")
                     .font(.headline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.white.opacity(0.8))
                 Text(DurationText.readable(seconds))
                     .font(.system(size: 36, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
             }
             Spacer()
             Image(systemName: "clock.fill")
-                .font(.system(size: 34))
-                .foregroundStyle(.tint)
+                .font(.system(size: 30))
+                .foregroundStyle(.white)
+                .padding(16)
+                .background(.white.opacity(0.16), in: Circle())
         }
         .padding(24)
-        .background(.tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
+        .background(
+            LinearGradient(
+                colors: [Color.brandDeep, Color.brand],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 16)
+        )
+        .shadow(color: Color.brandDeep.opacity(0.35), radius: 10, y: 4)
     }
 }

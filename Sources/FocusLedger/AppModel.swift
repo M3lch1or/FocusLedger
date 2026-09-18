@@ -91,6 +91,22 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Fraction of the current timer still left, for the progress ring.
+    var timerProgress: Double {
+        guard let run = data.activeRun else { return 0 }
+        let total: TimeInterval
+        switch run.phase {
+        case .focusing, .focusPaused, .awaitingFocusDecision:
+            total = run.plannedFocusSeconds
+        case .resting, .restPaused, .awaitingRestDecision:
+            total = run.restSeconds
+        case .idle:
+            return 0
+        }
+        guard total > 0 else { return 0 }
+        return min(1, max(0, remainingSeconds / total))
+    }
+
     var menuBarText: String {
         switch phase {
         case .awaitingFocusDecision, .awaitingRestDecision: "时间到"
