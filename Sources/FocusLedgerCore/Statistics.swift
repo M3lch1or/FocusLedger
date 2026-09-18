@@ -15,6 +15,22 @@ public struct AreaSummary: Identifiable, Equatable, Sendable {
     }
 }
 
+/// One hour of a ledger day and the focus time that started within it.
+public struct HourBucket: Identifiable, Equatable, Sendable {
+    /// The bucket's start moment, anchored inside the day's window.
+    public let startsAt: Date
+    /// The wall-clock hour `startsAt` falls on, `0...23`.
+    public let clockHour: Int
+    public let focusedSeconds: TimeInterval
+    public var id: Int { clockHour }
+
+    public init(startsAt: Date, clockHour: Int, focusedSeconds: TimeInterval) {
+        self.startsAt = startsAt
+        self.clockHour = clockHour
+        self.focusedSeconds = focusedSeconds
+    }
+}
+
 public enum FocusStatistics {
     /// The day a moment is accounted to, normalized to that day's midnight.
     ///
@@ -112,6 +128,36 @@ public enum FocusStatistics {
             calendar: calendar
         )
         .reduce(0) { $0 + $1.focusedSeconds }
+    }
+
+    /// Focus totals per hour across a ledger day, ordered from the boundary
+    /// hour so the series reads chronologically through the day. A session
+    /// lands in the bucket of the wall-clock hour it started in, matching how
+    /// the ledger day itself is assigned.
+    public static func hourlyTotals(
+        on day: Date,
+        from sessions: [FocusSession],
+        dayStartHour: Int,
+        calendar: Calendar = .current
+    ) -> [HourBucket] {
+        let window = interval(ofLedgerDay: day, dayStartHour: dayStartHour, calendar: calendar)
+        var totals: [Int: TimeInterval] = [:]
+        for session in sessions
+        where session.startedAt >= window.start && session.startedAt < window.end {
+            totals[calendar.component(.hour, from: session.startedAt), default: 0] += session.focusedSeconds
+        }
+
+        var seenHours = Set<Int>()
+        return (0..<24).compactMap { index in
+            guard let start = calendar.date(byAdding: .hour, value: index, to: window.start) else {
+                return nil
+            }
+            let hour = calendar.component(.hour, from: start)
+            // On a fall-back day the same clock hour walks by twice; keep one
+            // bucket per hour so ids stay unique.
+            guard seenHours.insert(hour).inserted else { return nil }
+            return HourBucket(startsAt: start, clockHour: hour, focusedSeconds: totals[hour] ?? 0)
+        }
     }
 
     private struct SummaryKey: Hashable {

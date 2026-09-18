@@ -134,6 +134,63 @@ private func session(
     #expect(lateNight < mappedWindow.end)
 }
 
+@Test func hourlyTotalsBucketByStartHour() {
+    let calendar = utcCalendar()
+    let day = moment(2023, 11, 14, 0, calendar: calendar)
+    let areaID = UUID()
+    let sessions = [
+        session(areaID: areaID, startingAt: moment(2023, 11, 14, 9, calendar: calendar), minutes: 50),
+        session(areaID: areaID, startingAt: moment(2023, 11, 14, 14, 30, calendar: calendar), minutes: 30),
+        // Past midnight but still the 14th's ledger day.
+        session(areaID: areaID, startingAt: moment(2023, 11, 15, 1, 30, calendar: calendar), minutes: 40),
+        // 05:00 sharp belongs to the 15th and must not leak in.
+        session(areaID: areaID, startingAt: moment(2023, 11, 15, 5, calendar: calendar), minutes: 20),
+    ]
+
+    let buckets = FocusStatistics.hourlyTotals(
+        on: day,
+        from: sessions,
+        dayStartHour: 5,
+        calendar: calendar
+    )
+
+    #expect(buckets.count == 24)
+    // The series starts at the boundary and wraps past midnight.
+    #expect(buckets.map(\.clockHour) == Array(5..<24) + Array(0..<5))
+    #expect(buckets.first?.startsAt == moment(2023, 11, 14, 5, calendar: calendar))
+    #expect(buckets.first(where: { $0.clockHour == 9 })?.focusedSeconds == 3_000)
+    #expect(buckets.first(where: { $0.clockHour == 14 })?.focusedSeconds == 1_800)
+    #expect(buckets.first(where: { $0.clockHour == 1 })?.focusedSeconds == 2_400)
+    let total = buckets.reduce(0) { $0 + $1.focusedSeconds }
+    #expect(total == 120 * 60)
+}
+
+@Test func hourlyTotalsFollowFourOClockBoundary() {
+    let calendar = utcCalendar()
+    let day = moment(2023, 11, 14, 0, calendar: calendar)
+    let areaID = UUID()
+    let sessions = [
+        session(areaID: areaID, startingAt: moment(2023, 11, 14, 9, calendar: calendar), minutes: 50),
+        // 03:30 is before the 04:00 rollover, so it still belongs to the 14th
+        // and lands in the last bucket of the series.
+        session(areaID: areaID, startingAt: moment(2023, 11, 15, 3, 30, calendar: calendar), minutes: 30),
+        // 04:00 sharp rolls over to the 15th and must not leak in.
+        session(areaID: areaID, startingAt: moment(2023, 11, 15, 4, calendar: calendar), minutes: 20),
+    ]
+
+    let buckets = FocusStatistics.hourlyTotals(
+        on: day,
+        from: sessions,
+        dayStartHour: 4,
+        calendar: calendar
+    )
+
+    #expect(Array(buckets.map(\.clockHour).prefix(3)) == [4, 5, 6])
+    #expect(buckets.map(\.clockHour).last == 3)
+    #expect(buckets.last?.startsAt == moment(2023, 11, 15, 3, calendar: calendar))
+    #expect(buckets.first(where: { $0.clockHour == 3 })?.focusedSeconds == 1_800)
+}
+
 @Test func jsonStoreRoundTrip() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let file = folder.appendingPathComponent("data.json")

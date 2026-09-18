@@ -324,6 +324,14 @@ final class AppModel: ObservableObject {
         )
     }
 
+    func hourlyTotals(on day: Date) -> [HourBucket] {
+        FocusStatistics.hourlyTotals(
+            on: day,
+            from: data.sessions,
+            dayStartHour: data.dayStartHour
+        )
+    }
+
     /// The absolute time span the given day label covers under the current boundary.
     func ledgerInterval(for day: Date) -> DateInterval {
         FocusStatistics.interval(ofLedgerDay: day, dayStartHour: data.dayStartHour)
