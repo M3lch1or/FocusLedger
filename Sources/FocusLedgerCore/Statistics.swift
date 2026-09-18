@@ -27,7 +27,7 @@ public enum FocusStatistics {
     ) -> Date {
         let shifted = calendar.date(
             byAdding: .hour,
-            value: -DayBoundary.clamp(dayStartHour),
+            value: -dayStartHour,
             to: moment
         ) ?? moment
         return calendar.startOfDay(for: shifted)
@@ -46,7 +46,7 @@ public enum FocusStatistics {
         let midnight = calendar.startOfDay(for: day)
         let start = calendar.date(
             byAdding: .hour,
-            value: DayBoundary.clamp(dayStartHour),
+            value: dayStartHour,
             to: midnight
         ) ?? midnight
         let end = calendar.date(byAdding: .day, value: 1, to: start)

@@ -80,9 +80,6 @@ private struct AreaRow: View {
             .help("删除领域；已有历史记录不会被删除")
         }
         .padding(.vertical, 7)
-        .onChange(of: name) { _, _ in
-            // Text field submission saves the final value; avoid disk writes per keystroke.
-        }
     }
 
     private func save() {

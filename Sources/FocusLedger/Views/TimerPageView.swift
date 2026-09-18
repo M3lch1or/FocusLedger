@@ -248,7 +248,6 @@ private struct DurationInput: View {
             .textFieldStyle(.roundedBorder)
             .multilineTextAlignment(.trailing)
             .frame(width: 86)
-            .onSubmit { minutes = min(range.upperBound, max(range.lowerBound, minutes)) }
 
             Text("分钟")
                 .foregroundStyle(.secondary)

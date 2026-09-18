@@ -61,20 +61,6 @@ public enum TimerPhase: String, Codable, Sendable {
     case resting
     case restPaused
     case awaitingRestDecision
-
-    public var isFocusRelated: Bool {
-        switch self {
-        case .focusing, .focusPaused, .awaitingFocusDecision: true
-        default: false
-        }
-    }
-
-    public var isRestRelated: Bool {
-        switch self {
-        case .resting, .restPaused, .awaitingRestDecision: true
-        default: false
-        }
-    }
 }
 
 public struct ActiveRun: Codable, Equatable, Sendable {
@@ -152,7 +138,7 @@ public struct AppData: Codable, Equatable, Sendable {
         self.selectedAreaID = selectedAreaID
         self.focusMinutes = focusMinutes
         self.restMinutes = restMinutes
-        self.dayStartHour = DayBoundary.clamp(dayStartHour)
+        self.dayStartHour = dayStartHour
         self.activeRun = activeRun
     }
 

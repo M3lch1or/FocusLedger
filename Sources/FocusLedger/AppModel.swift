@@ -45,7 +45,6 @@ final class AppModel: ObservableObject {
         set {
             data.selectedAreaID = newValue
             persist()
-            objectWillChange.send()
         }
     }
 
@@ -54,7 +53,6 @@ final class AppModel: ObservableObject {
         set {
             data.focusMinutes = min(240, max(1, newValue))
             persist()
-            objectWillChange.send()
         }
     }
 
@@ -63,17 +61,14 @@ final class AppModel: ObservableObject {
         set {
             data.restMinutes = min(120, max(1, newValue))
             persist()
-            objectWillChange.send()
         }
     }
 
     var dayStartHour: Int {
         get { data.dayStartHour }
         set {
-            let clamped = DayBoundary.clamp(newValue)
-            guard clamped != data.dayStartHour else { return }
-            data.dayStartHour = clamped
-            persistAndPublish()
+            data.dayStartHour = newValue
+            persist()
         }
     }
 
@@ -98,20 +93,9 @@ final class AppModel: ObservableObject {
 
     var menuBarText: String {
         switch phase {
-        case .focusing:
-            return DurationText.timer(remainingSeconds)
-        case .focusPaused:
-            return DurationText.timer(remainingSeconds)
-        case .awaitingFocusDecision:
-            return "时间到"
-        case .resting:
-            return DurationText.timer(remainingSeconds)
-        case .restPaused:
-            return DurationText.timer(remainingSeconds)
-        case .awaitingRestDecision:
-            return "时间到"
-        case .idle:
-            return "专注账本"
+        case .awaitingFocusDecision, .awaitingRestDecision: "时间到"
+        case .idle: "专注账本"
+        default: DurationText.timer(remainingSeconds)
         }
     }
 
@@ -134,8 +118,7 @@ final class AppModel: ObservableObject {
         guard let run = data.activeRun else { return 0 }
         switch run.phase {
         case .focusing:
-            return run.accumulatedFocusSeconds
-                + max(0, min(now.timeIntervalSince(run.segmentStartedAt), run.targetEndAt.timeIntervalSince(run.segmentStartedAt)))
+            return run.accumulatedFocusSeconds + elapsedFocusSeconds(of: run, at: now)
         case .focusPaused, .awaitingFocusDecision:
             return run.accumulatedFocusSeconds
         default:
@@ -149,7 +132,7 @@ final class AppModel: ObservableObject {
         let area = FocusArea(name: cleanName, colorHex: colorHex)
         data.areas.append(area)
         data.selectedAreaID = area.id
-        persistAndPublish()
+        persist()
     }
 
     func updateArea(_ area: FocusArea, name: String, colorHex: String) {
@@ -158,7 +141,7 @@ final class AppModel: ObservableObject {
               let index = data.areas.firstIndex(where: { $0.id == area.id }) else { return }
         data.areas[index].name = cleanName
         data.areas[index].colorHex = colorHex
-        persistAndPublish()
+        persist()
     }
 
     func deleteArea(_ area: FocusArea) {
@@ -168,7 +151,7 @@ final class AppModel: ObservableObject {
         }
         data.areas.removeAll { $0.id == area.id }
         normalizeSelection()
-        persistAndPublish()
+        persist()
     }
 
     func startFocus() {
@@ -189,7 +172,7 @@ final class AppModel: ObservableObject {
             plannedFocusSeconds: focusSeconds,
             restSeconds: TimeInterval(data.restMinutes * 60)
         )
-        persistAndPublish()
+        persist()
         NotificationService.requestAuthorization()
         scheduleCurrentNotification()
     }
@@ -199,8 +182,7 @@ final class AppModel: ObservableObject {
         let moment = Date()
         switch run.phase {
         case .focusing:
-            let segmentElapsed = max(0, min(moment.timeIntervalSince(run.segmentStartedAt), run.targetEndAt.timeIntervalSince(run.segmentStartedAt)))
-            run.accumulatedFocusSeconds += segmentElapsed
+            run.accumulatedFocusSeconds += elapsedFocusSeconds(of: run, at: moment)
             run.pausedRemainingSeconds = max(0, run.targetEndAt.timeIntervalSince(moment))
             run.phase = .focusPaused
         case .resting:
@@ -211,7 +193,7 @@ final class AppModel: ObservableObject {
         }
         data.activeRun = run
         NotificationService.cancelTimerNotification()
-        persistAndPublish()
+        persist()
     }
 
     func resume() {
@@ -229,7 +211,7 @@ final class AppModel: ObservableObject {
         run.targetEndAt = moment.addingTimeInterval(run.pausedRemainingSeconds)
         run.pausedRemainingSeconds = 0
         data.activeRun = run
-        persistAndPublish()
+        persist()
         scheduleCurrentNotification()
     }
 
@@ -240,7 +222,7 @@ final class AppModel: ObservableObject {
         run.segmentStartedAt = start
         run.targetEndAt = start.addingTimeInterval(5 * 60)
         data.activeRun = run
-        persistAndPublish()
+        persist()
         scheduleCurrentNotification()
         WindowCoordinator.hideMainWindow()
     }
@@ -255,7 +237,7 @@ final class AppModel: ObservableObject {
         run.accumulatedFocusSeconds = 0
         run.pausedRemainingSeconds = 0
         data.activeRun = run
-        persistAndPublish()
+        persist()
         scheduleCurrentNotification()
         WindowCoordinator.hideMainWindow()
     }
@@ -265,13 +247,12 @@ final class AppModel: ObservableObject {
         recordFocusSession(run: run, completed: true, endedAt: Date())
         data.activeRun = nil
         NotificationService.cancelTimerNotification()
-        persistAndPublish()
+        persist()
     }
 
     func startNextFocus() {
         guard data.activeRun?.phase == .awaitingRestDecision else { return }
         data.activeRun = nil
-        persistAndPublish()
         startFocus()
         WindowCoordinator.hideMainWindow()
     }
@@ -280,7 +261,7 @@ final class AppModel: ObservableObject {
         guard data.activeRun?.phase == .awaitingRestDecision else { return }
         data.activeRun = nil
         NotificationService.cancelTimerNotification()
-        persistAndPublish()
+        persist()
     }
 
     func interruptCurrentPhase() {
@@ -288,8 +269,7 @@ final class AppModel: ObservableObject {
         switch run.phase {
         case .focusing:
             var finalRun = run
-            let elapsed = max(0, min(Date().timeIntervalSince(run.segmentStartedAt), run.targetEndAt.timeIntervalSince(run.segmentStartedAt)))
-            finalRun.accumulatedFocusSeconds += elapsed
+            finalRun.accumulatedFocusSeconds += elapsedFocusSeconds(of: run, at: Date())
             recordFocusSession(run: finalRun, completed: false, endedAt: Date())
         case .focusPaused:
             recordFocusSession(run: run, completed: false, endedAt: Date())
@@ -300,7 +280,7 @@ final class AppModel: ObservableObject {
         }
         data.activeRun = nil
         NotificationService.cancelTimerNotification()
-        persistAndPublish()
+        persist()
         WindowCoordinator.showMainWindow()
     }
 
@@ -354,16 +334,23 @@ final class AppModel: ObservableObject {
             run.accumulatedFocusSeconds += max(0, run.targetEndAt.timeIntervalSince(run.segmentStartedAt))
             run.phase = .awaitingFocusDecision
             data.activeRun = run
-            persistAndPublish()
+            persist()
             WindowCoordinator.showMainWindow()
         case .resting:
             run.phase = .awaitingRestDecision
             data.activeRun = run
-            persistAndPublish()
+            persist()
             WindowCoordinator.showMainWindow()
         default:
             break
         }
+    }
+
+    private func elapsedFocusSeconds(of run: ActiveRun, at moment: Date) -> TimeInterval {
+        max(0, min(
+            moment.timeIntervalSince(run.segmentStartedAt),
+            run.targetEndAt.timeIntervalSince(run.segmentStartedAt)
+        ))
     }
 
     private func recordFocusSession(run: ActiveRun, completed: Bool, endedAt: Date) {
@@ -406,11 +393,6 @@ final class AppModel: ObservableObject {
         default:
             break
         }
-    }
-
-    private func persistAndPublish() {
-        persist()
-        objectWillChange.send()
     }
 
     private func persist() {
