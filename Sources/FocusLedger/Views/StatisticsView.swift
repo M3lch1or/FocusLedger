@@ -181,25 +181,38 @@ struct StatisticsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("工作时间段分布").font(.title2.bold())
             VStack(alignment: .leading, spacing: 8) {
-                Chart(stats.minuteBlocks) { block in
-                    RectangleMark(
-                        xStart: .value("小时开始", block.hourStart),
-                        xEnd: .value("小时结束", block.hourEnd),
-                        yStart: .value("分钟开始", block.minuteStart),
-                        yEnd: .value("分钟结束", block.minuteEnd)
-                    )
-                    .foregroundStyle(Color(hex: block.colorHex).opacity(0.88))
+                Chart {
+                    ForEach(stats.hourlyBuckets) { bucket in
+                        RectangleMark(
+                            xStart: .value("小时开始", bucket.startsAt.addingTimeInterval(90)),
+                            xEnd: .value("小时结束", bucket.startsAt.addingTimeInterval(3510)),
+                            yStart: .value("分钟开始", 0),
+                            yEnd: .value("分钟结束", 60)
+                        )
+                        .foregroundStyle(Color.primary.opacity(0.045))
+                        .cornerRadius(2)
+                    }
+                    ForEach(stats.minuteBlocks) { block in
+                        RectangleMark(
+                            xStart: .value("小时开始", block.hourStart.addingTimeInterval(90)),
+                            xEnd: .value("小时结束", block.hourEnd.addingTimeInterval(-90)),
+                            yStart: .value("分钟开始", block.minuteStart),
+                            yEnd: .value("分钟结束", block.minuteEnd)
+                        )
+                        .foregroundStyle(Color(hex: block.colorHex).opacity(0.74))
+                        .cornerRadius(2)
+                    }
                 }
                 .chartXAxis {
                     AxisMarks(values: hourlyTickDates(of: stats.hourlyBuckets)) { _ in
-                        AxisGridLine().foregroundStyle(.quaternary)
+                        AxisGridLine().foregroundStyle(Color.secondary.opacity(0.10))
                         AxisValueLabel(format: HourLabelFormatStyle())
                     }
                 }
                 .chartYAxisLabel("分钟")
                 .chartYAxis {
                     AxisMarks(values: [0, 15, 30, 45, 60]) { _ in
-                        AxisGridLine().foregroundStyle(.quaternary)
+                        AxisGridLine().foregroundStyle(Color.secondary.opacity(0.12))
                         AxisValueLabel()
                     }
                 }
