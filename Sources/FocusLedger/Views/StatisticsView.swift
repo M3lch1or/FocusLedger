@@ -79,51 +79,67 @@ struct StatisticsView: View {
 
     var body: some View {
         let stats = dayStats
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("每日统计").font(.largeTitle.bold())
-                        Text("本日范围：\(dayRangeText)")
-                            .foregroundStyle(.secondary)
+        return ScrollViewReader { scrollProxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("每日统计").font(.largeTitle.bold())
+                            Text("本日范围：\(dayRangeText)")
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 10) {
+                            DatePicker(
+                                "日期",
+                                selection: $model.statisticsDate,
+                                displayedComponents: .date
+                            )
+                            .labelsHidden()
+                            DayBoundaryPicker()
+                        }
                     }
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 10) {
-                        DatePicker(
-                            "日期",
-                            selection: $model.statisticsDate,
-                            displayedComponents: .date
+
+                    TotalCard(
+                        workSeconds: stats.workSeconds,
+                        focusSeconds: stats.focusSeconds,
+                        restSeconds: stats.restSeconds
+                    )
+
+                    if stats.summaries.isEmpty {
+                        ContentUnavailableView(
+                            "这一天还没有专注记录",
+                            systemImage: "chart.bar.xaxis",
+                            description: Text("完成或提前结束一轮专注后，记录会显示在这里。")
                         )
-                        .labelsHidden()
-                        DayBoundaryPicker()
+                        .frame(minHeight: 260)
+                    } else {
+                        areaShareSection(stats)
+                        hourlySection(stats)
+                        sessionsSection(stats)
+                            .id("sessions")
                     }
                 }
-
-                TotalCard(
-                    workSeconds: stats.workSeconds,
-                    focusSeconds: stats.focusSeconds,
-                    restSeconds: stats.restSeconds
-                )
-
-                if stats.summaries.isEmpty {
-                    ContentUnavailableView(
-                        "这一天还没有专注记录",
-                        systemImage: "chart.bar.xaxis",
-                        description: Text("完成或提前结束一轮专注后，记录会显示在这里。")
-                    )
-                    .frame(minHeight: 260)
-                } else {
-                    areaShareSection(stats)
-                    hourlySection(stats)
-                    sessionsSection(stats)
+                .padding(32)
+            }
+            .onChange(of: isSessionsExpanded) { _, expanded in
+                if expanded {
+                    Task { @MainActor in
+                        await Task.yield()
+                        withAnimation(.snappy(duration: 0.25)) {
+                            scrollProxy.scrollTo("sessions", anchor: .top)
+                        }
+                    }
                 }
             }
-            .padding(32)
         }
         .navigationTitle("每日统计")
         .onAppear {
-            // The app may run for days; the stats page always opens on today.
-            model.statisticsDate = Date()
+            // The page opens on the current ledger day, which may be yesterday
+            // before the configured day boundary.
+            model.statisticsDate = FocusStatistics.ledgerDay(
+                of: Date(), dayStartHour: model.dayStartHour
+            )
         }
     }
 
@@ -239,21 +255,35 @@ struct StatisticsView: View {
     }
 
     private func sessionsSection(_ stats: DayStats) -> some View {
-        DisclosureGroup(isExpanded: $isSessionsExpanded) {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(stats.sessions) { session in
-                    sessionRow(session)
-                        .padding(.vertical, 5)
-                    Divider()
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                isSessionsExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.subheadline.weight(.semibold))
+                        .rotationEffect(.degrees(isSessionsExpanded ? 90 : 0))
+                    Text("专注记录").font(.title2.bold())
+                    Text("\(stats.sessions.count) 轮")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
                 }
+                .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .padding(.top, 12)
-        } label: {
-            HStack(spacing: 8) {
-                Text("专注记录").font(.title2.bold())
-                Text("\(stats.sessions.count) 轮")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            .buttonStyle(.plain)
+            .accessibilityValue(isSessionsExpanded ? "已展开" : "已收起")
+
+            if isSessionsExpanded {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(stats.sessions) { session in
+                        sessionRow(session)
+                            .padding(.vertical, 5)
+                        Divider()
+                    }
+                }
+                .padding(.top, 12)
             }
         }
         .padding(20)

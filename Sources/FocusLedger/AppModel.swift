@@ -32,6 +32,7 @@ final class AppModel: ObservableObject {
             errorMessage = "无法读取本地数据：\(error.localizedDescription)"
         }
 
+        statisticsDate = FocusStatistics.ledgerDay(of: Date(), dayStartHour: data.dayStartHour)
         normalizeSelection()
         recoverExpiredTimerIfNeeded()
         clock.isLive = { [weak self] in
@@ -313,7 +314,7 @@ final class AppModel: ObservableObject {
         data.activeRun = nil
         NotificationService.cancelTimerNotification()
         persist()
-        WindowCoordinator.showMainWindow()
+        showTimerPage()
     }
 
     /// Restarts the run's rest countdown from now. The focus time must already
@@ -381,16 +382,21 @@ final class AppModel: ObservableObject {
             run.phase = .awaitingFocusDecision
             data.activeRun = run
             persist()
-            WindowCoordinator.showMainWindow()
+            showTimerPage()
         case .resting:
             recordRest(run: run, endedAt: run.targetEndAt)
             run.phase = .awaitingRestDecision
             data.activeRun = run
             persist()
-            WindowCoordinator.showMainWindow()
+            showTimerPage()
         default:
             break
         }
+    }
+
+    private func showTimerPage() {
+        selectedPage = .timer
+        WindowCoordinator.showMainWindow()
     }
 
     private func elapsedFocusSeconds(of run: ActiveRun, at moment: Date) -> TimeInterval {

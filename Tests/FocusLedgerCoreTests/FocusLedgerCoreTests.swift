@@ -245,6 +245,18 @@ private func session(
     #expect(lateNight < mappedWindow.end)
 }
 
+@Test func statisticsDefaultDayFollowsBoundaryAfterMidnight() {
+    let calendar = utcCalendar()
+    let justAfterMidnight = moment(2026, 9, 27, 0, 32, calendar: calendar)
+    let previousDay = moment(2026, 9, 26, 0, calendar: calendar)
+    let calendarDay = moment(2026, 9, 27, 0, calendar: calendar)
+
+    #expect(FocusStatistics.ledgerDay(of: justAfterMidnight, dayStartHour: 4, calendar: calendar) == previousDay)
+    #expect(FocusStatistics.ledgerDay(of: justAfterMidnight, dayStartHour: 1, calendar: calendar) == previousDay)
+    #expect(FocusStatistics.ledgerDay(of: justAfterMidnight, dayStartHour: 0, calendar: calendar) == calendarDay)
+    #expect(FocusStatistics.ledgerDay(of: moment(2026, 9, 27, 4, calendar: calendar), dayStartHour: 4, calendar: calendar) == calendarDay)
+}
+
 @Test func hourlyTotalsBucketByStartHour() {
     let calendar = utcCalendar()
     let day = moment(2023, 11, 14, 0, calendar: calendar)
