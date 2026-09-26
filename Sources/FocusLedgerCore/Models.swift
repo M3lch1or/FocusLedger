@@ -29,6 +29,11 @@ public struct FocusSession: Identifiable, Codable, Equatable, Sendable {
     public var focusedSeconds: TimeInterval
     public var plannedSeconds: TimeInterval
     public var completed: Bool
+    /// Nil means this record predates rest tracking; zero means no rest was taken.
+    public var restedSeconds: TimeInterval?
+    /// Nil means an older record without exact pause/resume intervals.
+    public var focusSegments: [TimedSegment]?
+    public var restSegments: [TimedSegment]?
 
     public init(
         id: UUID = UUID(),
@@ -39,7 +44,10 @@ public struct FocusSession: Identifiable, Codable, Equatable, Sendable {
         endedAt: Date,
         focusedSeconds: TimeInterval,
         plannedSeconds: TimeInterval,
-        completed: Bool
+        completed: Bool,
+        restedSeconds: TimeInterval? = nil,
+        focusSegments: [TimedSegment]? = nil,
+        restSegments: [TimedSegment]? = nil
     ) {
         self.id = id
         self.areaID = areaID
@@ -50,6 +58,19 @@ public struct FocusSession: Identifiable, Codable, Equatable, Sendable {
         self.focusedSeconds = focusedSeconds
         self.plannedSeconds = plannedSeconds
         self.completed = completed
+        self.restedSeconds = restedSeconds
+        self.focusSegments = focusSegments
+        self.restSegments = restSegments
+    }
+}
+
+public struct TimedSegment: Codable, Equatable, Sendable {
+    public var startedAt: Date
+    public var endedAt: Date
+
+    public init(startedAt: Date, endedAt: Date) {
+        self.startedAt = startedAt
+        self.endedAt = endedAt
     }
 }
 
@@ -75,6 +96,11 @@ public struct ActiveRun: Codable, Equatable, Sendable {
     public var pausedRemainingSeconds: TimeInterval
     public var plannedFocusSeconds: TimeInterval
     public var restSeconds: TimeInterval
+    /// The focus record to update when this run's rest ends.
+    public var focusSessionID: UUID?
+    /// Optional for backward compatibility with runs created before exact interval tracking.
+    public var focusSegments: [TimedSegment]?
+    public var restSegments: [TimedSegment]?
 
     public init(
         phase: TimerPhase,
@@ -87,7 +113,10 @@ public struct ActiveRun: Codable, Equatable, Sendable {
         accumulatedFocusSeconds: TimeInterval = 0,
         pausedRemainingSeconds: TimeInterval = 0,
         plannedFocusSeconds: TimeInterval,
-        restSeconds: TimeInterval
+        restSeconds: TimeInterval,
+        focusSessionID: UUID? = nil,
+        focusSegments: [TimedSegment]? = nil,
+        restSegments: [TimedSegment]? = nil
     ) {
         self.phase = phase
         self.areaID = areaID
@@ -100,6 +129,9 @@ public struct ActiveRun: Codable, Equatable, Sendable {
         self.pausedRemainingSeconds = pausedRemainingSeconds
         self.plannedFocusSeconds = plannedFocusSeconds
         self.restSeconds = restSeconds
+        self.focusSessionID = focusSessionID
+        self.focusSegments = focusSegments
+        self.restSegments = restSegments
     }
 }
 

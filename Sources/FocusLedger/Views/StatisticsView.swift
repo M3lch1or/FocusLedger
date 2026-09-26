@@ -6,27 +6,48 @@ struct StatisticsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var isSessionsExpanded = false
 
-    private var summaries: [AreaSummary] {
-        model.dailySummaries(on: model.statisticsDate)
+    /// Everything the page shows, derived from one filter pass over the
+    /// session history per body evaluation.
+    private var dayStats: DayStats {
+        let daily = FocusStatistics.sessions(
+            on: model.statisticsDate,
+            from: model.sessions,
+            dayStartHour: model.dayStartHour
+        )
+        return DayStats(
+            sessions: daily,
+            summaries: FocusStatistics.workSummaries(fromDaySessions: daily),
+            focusSeconds: FocusStatistics.total(fromDaySessions: daily),
+            restSeconds: FocusStatistics.restTotal(fromDaySessions: daily),
+            workSeconds: FocusStatistics.workTotal(fromDaySessions: daily),
+            hourlyBuckets: FocusStatistics.hourlyTotals(
+                fromDaySessions: daily,
+                on: model.statisticsDate,
+                dayStartHour: model.dayStartHour
+            ),
+            minuteBlocks: FocusStatistics.workMinuteBlocks(
+                fromDaySessions: daily,
+                on: model.statisticsDate,
+                dayStartHour: model.dayStartHour
+            )
+        )
     }
 
-    private var sessions: [FocusSession] {
-        model.dailySessions(on: model.statisticsDate)
-    }
-
-    private var totalSeconds: TimeInterval {
-        model.dailyTotal(on: model.statisticsDate)
-    }
-
-    private var hourlyBuckets: [HourBucket] {
-        model.hourlyTotals(on: model.statisticsDate)
+    private struct DayStats {
+        let sessions: [FocusSession]
+        let summaries: [WorkCategorySummary]
+        let focusSeconds: TimeInterval
+        let restSeconds: TimeInterval
+        let workSeconds: TimeInterval
+        let hourlyBuckets: [HourBucket]
+        let minuteBlocks: [WorkMinuteBlock]
     }
 
     /// Ticks every three hours starting at the boundary hour itself, so the
     /// axis states the day's real span (e.g. 4点 → 次日 1点) instead of
     /// midnight-anchored marks.
-    private var hourlyTickDates: [Date] {
-        stride(from: 0, to: hourlyBuckets.count, by: 3).map { hourlyBuckets[$0].startsAt }
+    private func hourlyTickDates(of buckets: [HourBucket]) -> [Date] {
+        stride(from: 0, to: buckets.count, by: 3).map { buckets[$0].startsAt }
     }
 
     private var dayRangeText: String {
@@ -57,7 +78,8 @@ struct StatisticsView: View {
     }()
 
     var body: some View {
-        ScrollView {
+        let stats = dayStats
+        return ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 5) {
@@ -77,9 +99,13 @@ struct StatisticsView: View {
                     }
                 }
 
-                TotalCard(seconds: totalSeconds)
+                TotalCard(
+                    workSeconds: stats.workSeconds,
+                    focusSeconds: stats.focusSeconds,
+                    restSeconds: stats.restSeconds
+                )
 
-                if summaries.isEmpty {
+                if stats.summaries.isEmpty {
                     ContentUnavailableView(
                         "这一天还没有专注记录",
                         systemImage: "chart.bar.xaxis",
@@ -87,9 +113,9 @@ struct StatisticsView: View {
                     )
                     .frame(minHeight: 260)
                 } else {
-                    areaShareSection
-                    hourlySection
-                    sessionsSection
+                    areaShareSection(stats)
+                    hourlySection(stats)
+                    sessionsSection(stats)
                 }
             }
             .padding(32)
@@ -101,14 +127,14 @@ struct StatisticsView: View {
         }
     }
 
-    private var areaShareSection: some View {
+    private func areaShareSection(_ stats: DayStats) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("领域占比").font(.title2.bold())
             HStack(spacing: 28) {
                 ZStack {
-                    Chart(summaries) { summary in
+                    Chart(stats.summaries) { summary in
                         SectorMark(
-                            angle: .value("专注时长", summary.focusedSeconds),
+                            angle: .value("工作时长", summary.seconds),
                             innerRadius: .ratio(0.62),
                             angularInset: 1.5
                         )
@@ -117,26 +143,26 @@ struct StatisticsView: View {
                     }
                     .frame(width: 188, height: 188)
                     VStack(spacing: 3) {
-                        Text(DurationText.readable(totalSeconds))
+                        Text(DurationText.readable(stats.workSeconds))
                             .font(.subheadline.weight(.semibold))
                             .multilineTextAlignment(.center)
-                        Text("全天专注")
+                        Text("工作周期")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 8)
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(summaries) { summary in
+                    ForEach(stats.summaries) { summary in
                         HStack(spacing: 8) {
                             Circle()
                                 .fill(Color(hex: summary.colorHex))
                                 .frame(width: 9, height: 9)
-                            Text(summary.areaName)
+                            Text(summary.name)
                             Spacer()
-                            Text(DurationText.readable(summary.focusedSeconds))
+                            Text(DurationText.readable(summary.seconds))
                                 .foregroundStyle(.secondary)
-                            Text("\(sharePercent(of: summary))%")
+                            Text("\(sharePercent(of: summary, total: stats.workSeconds))%")
                                 .monospacedDigit()
                                 .frame(minWidth: 38, alignment: .trailing)
                         }
@@ -151,31 +177,45 @@ struct StatisticsView: View {
         }
     }
 
-    private var hourlySection: some View {
+    private func hourlySection(_ stats: DayStats) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("时间段分布").font(.title2.bold())
+            Text("工作时间段分布").font(.title2.bold())
             VStack(alignment: .leading, spacing: 8) {
-                Chart(hourlyBuckets) { bucket in
-                    BarMark(
-                        x: .value("时间", bucket.startsAt, unit: .hour),
-                        y: .value("专注时长", bucket.focusedSeconds / 60)
+                Chart(stats.minuteBlocks) { block in
+                    RectangleMark(
+                        xStart: .value("小时开始", block.hourStart),
+                        xEnd: .value("小时结束", block.hourEnd),
+                        yStart: .value("分钟开始", block.minuteStart),
+                        yEnd: .value("分钟结束", block.minuteEnd)
                     )
-                    .foregroundStyle(LinearGradient(
-                        colors: [.brandBright, .brand],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    ))
-                    .cornerRadius(3)
+                    .foregroundStyle(Color(hex: block.colorHex).opacity(0.88))
                 }
                 .chartXAxis {
-                    AxisMarks(values: hourlyTickDates) { _ in
+                    AxisMarks(values: hourlyTickDates(of: stats.hourlyBuckets)) { _ in
                         AxisGridLine().foregroundStyle(.quaternary)
                         AxisValueLabel(format: HourLabelFormatStyle())
                     }
                 }
                 .chartYAxisLabel("分钟")
-                .frame(height: 190)
-                Text("按每轮专注的开始时刻归入对应小时")
+                .chartYAxis {
+                    AxisMarks(values: [0, 15, 30, 45, 60]) { _ in
+                        AxisGridLine().foregroundStyle(.quaternary)
+                        AxisValueLabel()
+                    }
+                }
+                .chartYScale(domain: 0...60)
+                .chartXScale(domain: model.ledgerInterval(for: model.statisticsDate).start...model.ledgerInterval(for: model.statisticsDate).end)
+                .frame(height: 240)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 115), spacing: 8)], alignment: .leading, spacing: 6) {
+                    ForEach(stats.summaries) { summary in
+                        HStack(spacing: 6) {
+                            Circle().fill(Color(hex: summary.colorHex)).frame(width: 8, height: 8)
+                            Text(summary.name).lineLimit(1)
+                        }
+                        .font(.caption)
+                    }
+                }
+                Text("每列是一小时，色块的高度和位置对应这小时内的实际分钟")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -185,10 +225,10 @@ struct StatisticsView: View {
         }
     }
 
-    private var sessionsSection: some View {
+    private func sessionsSection(_ stats: DayStats) -> some View {
         DisclosureGroup(isExpanded: $isSessionsExpanded) {
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(sessions) { session in
+                ForEach(stats.sessions) { session in
                     sessionRow(session)
                         .padding(.vertical, 5)
                     Divider()
@@ -198,7 +238,7 @@ struct StatisticsView: View {
         } label: {
             HStack(spacing: 8) {
                 Text("专注记录").font(.title2.bold())
-                Text("\(sessions.count) 轮")
+                Text("\(stats.sessions.count) 轮")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -225,14 +265,20 @@ struct StatisticsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Text(DurationText.readable(session.focusedSeconds))
-                .monospacedDigit()
+            VStack(alignment: .trailing, spacing: 3) {
+                Text("专注 \(DurationText.readable(session.focusedSeconds))")
+                Text(session.restedSeconds.map {
+                    $0 == 0 ? "休息 0 分钟" : "休息 \(DurationText.readable($0))"
+                } ?? "休息未记录")
+                    .foregroundStyle(.secondary)
+            }
+            .monospacedDigit()
         }
     }
 
-    private func sharePercent(of summary: AreaSummary) -> Int {
+    private func sharePercent(of summary: WorkCategorySummary, total totalSeconds: TimeInterval) -> Int {
         guard totalSeconds > 0 else { return 0 }
-        return Int((summary.focusedSeconds / totalSeconds * 100).rounded())
+        return Int((summary.seconds / totalSeconds * 100).rounded())
     }
 }
 
@@ -272,18 +318,31 @@ private struct DayBoundaryPicker: View {
 }
 
 private struct TotalCard: View {
-    let seconds: TimeInterval
+    let workSeconds: TimeInterval
+    let focusSeconds: TimeInterval
+    let restSeconds: TimeInterval
+
+    private func duration(_ seconds: TimeInterval) -> String {
+        seconds == 0 ? "0 分钟" : DurationText.readable(seconds)
+    }
 
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 8) {
-                Text("总专注时间")
+                Text("工作周期时间")
                     .font(.headline)
                     .foregroundStyle(.white.opacity(0.8))
-                Text(DurationText.readable(seconds))
+                Text(duration(workSeconds))
                     .font(.system(size: 36, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white)
+                HStack(spacing: 20) {
+                    Text("专注 \(duration(focusSeconds))")
+                    Text("休息 \(duration(restSeconds))")
+                }
+                .font(.subheadline)
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.9))
             }
             Spacer()
             Image(systemName: "clock.fill")

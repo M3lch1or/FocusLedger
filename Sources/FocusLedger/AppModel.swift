@@ -13,13 +13,15 @@ final class AppModel: ObservableObject {
     }
 
     @Published private(set) var data: AppData
-    @Published private(set) var now = Date()
     @Published var selectedPage: Page = .timer
     @Published var statisticsDate = Date()
     @Published var errorMessage: String?
 
+    /// Owns the per-second countdown time; only countdown displays observe it.
+    let clock = Clock()
+
     private let store: any AppDataStoring
-    private var ticker: Timer?
+    private let saveQueue = DispatchQueue(label: "focus-ledger.save", qos: .utility)
 
     init(store: any AppDataStoring = JSONAppDataStore()) {
         self.store = store
@@ -32,7 +34,15 @@ final class AppModel: ObservableObject {
 
         normalizeSelection()
         recoverExpiredTimerIfNeeded()
-        startTicker()
+        clock.isLive = { [weak self] in
+            guard let phase = self?.phase else { return false }
+            switch phase {
+            case .focusing, .resting: return true
+            default: return false
+            }
+        }
+        clock.onTick = { [weak self] in self?.recoverExpiredTimerIfNeeded() }
+        clock.start()
     }
 
     var areas: [FocusArea] { data.areas }
@@ -83,7 +93,7 @@ final class AppModel: ObservableObject {
         guard let run = data.activeRun else { return 0 }
         switch run.phase {
         case .focusing, .resting:
-            return max(0, run.targetEndAt.timeIntervalSince(now))
+            return max(0, run.targetEndAt.timeIntervalSince(clock.now))
         case .focusPaused, .restPaused:
             return run.pausedRemainingSeconds
         default:
@@ -134,7 +144,7 @@ final class AppModel: ObservableObject {
         guard let run = data.activeRun else { return 0 }
         switch run.phase {
         case .focusing:
-            return run.accumulatedFocusSeconds + elapsedFocusSeconds(of: run, at: now)
+            return run.accumulatedFocusSeconds + elapsedFocusSeconds(of: run, at: clock.now)
         case .focusPaused, .awaitingFocusDecision:
             return run.accumulatedFocusSeconds
         default:
@@ -177,6 +187,7 @@ final class AppModel: ObservableObject {
 
         let start = Date()
         let focusSeconds = TimeInterval(data.focusMinutes * 60)
+        clock.refreshNow()
         data.activeRun = ActiveRun(
             phase: .focusing,
             areaID: area.id,
@@ -186,7 +197,8 @@ final class AppModel: ObservableObject {
             segmentStartedAt: start,
             targetEndAt: start.addingTimeInterval(focusSeconds),
             plannedFocusSeconds: focusSeconds,
-            restSeconds: TimeInterval(data.restMinutes * 60)
+            restSeconds: TimeInterval(data.restMinutes * 60),
+            focusSegments: []
         )
         persist()
         NotificationService.requestAuthorization()
@@ -199,9 +211,11 @@ final class AppModel: ObservableObject {
         switch run.phase {
         case .focusing:
             run.accumulatedFocusSeconds += elapsedFocusSeconds(of: run, at: moment)
+            appendSegment(&run.focusSegments, from: run.segmentStartedAt, until: moment, deadline: run.targetEndAt)
             run.pausedRemainingSeconds = max(0, run.targetEndAt.timeIntervalSince(moment))
             run.phase = .focusPaused
         case .resting:
+            appendSegment(&run.restSegments, from: run.segmentStartedAt, until: moment, deadline: run.targetEndAt)
             run.pausedRemainingSeconds = max(0, run.targetEndAt.timeIntervalSince(moment))
             run.phase = .restPaused
         default:
@@ -215,6 +229,7 @@ final class AppModel: ObservableObject {
     func resume() {
         guard var run = data.activeRun else { return }
         let moment = Date()
+        clock.refreshNow()
         switch run.phase {
         case .focusPaused:
             run.phase = .focusing
@@ -234,6 +249,7 @@ final class AppModel: ObservableObject {
     func extendFocusByFiveMinutes() {
         guard var run = data.activeRun, run.phase == .awaitingFocusDecision else { return }
         let start = Date()
+        clock.refreshNow()
         run.phase = .focusing
         run.segmentStartedAt = start
         run.targetEndAt = start.addingTimeInterval(5 * 60)
@@ -244,23 +260,14 @@ final class AppModel: ObservableObject {
     }
 
     func beginRest() {
-        guard var run = data.activeRun, run.phase == .awaitingFocusDecision else { return }
-        recordFocusSession(run: run, completed: true, endedAt: Date())
-        let start = Date()
-        run.phase = .resting
-        run.segmentStartedAt = start
-        run.targetEndAt = start.addingTimeInterval(run.restSeconds)
-        run.accumulatedFocusSeconds = 0
-        run.pausedRemainingSeconds = 0
-        data.activeRun = run
-        persist()
-        scheduleCurrentNotification()
-        WindowCoordinator.hideMainWindow()
+        guard let run = data.activeRun, run.phase == .awaitingFocusDecision else { return }
+        let sessionID = recordFocusSession(run: run, completed: true, endedAt: Date(), includeZero: true)
+        enterRest(closing: run, focusSessionID: sessionID)
     }
 
     func finishWithoutRest() {
         guard let run = data.activeRun, run.phase == .awaitingFocusDecision else { return }
-        recordFocusSession(run: run, completed: true, endedAt: Date())
+        _ = recordFocusSession(run: run, completed: true, endedAt: Date())
         data.activeRun = nil
         NotificationService.cancelTimerNotification()
         persist()
@@ -283,21 +290,49 @@ final class AppModel: ObservableObject {
     func interruptCurrentPhase() {
         guard let run = data.activeRun else { return }
         switch run.phase {
-        case .focusing:
+        case .focusing, .focusPaused:
             var finalRun = run
-            finalRun.accumulatedFocusSeconds += elapsedFocusSeconds(of: run, at: Date())
-            recordFocusSession(run: finalRun, completed: false, endedAt: Date())
-        case .focusPaused:
-            recordFocusSession(run: run, completed: false, endedAt: Date())
+            if run.phase == .focusing {
+                let moment = Date()
+                finalRun.accumulatedFocusSeconds += elapsedFocusSeconds(of: run, at: moment)
+                appendSegment(&finalRun.focusSegments, from: run.segmentStartedAt, until: moment, deadline: run.targetEndAt)
+            }
+            let sessionID = recordFocusSession(run: finalRun, completed: false, endedAt: Date(), includeZero: true)
+            // Interrupting focus still leads into the rest that follows it.
+            enterRest(closing: finalRun, focusSessionID: sessionID)
+            return
         case .awaitingFocusDecision:
-            recordFocusSession(run: run, completed: true, endedAt: Date())
-        case .resting, .restPaused, .awaitingRestDecision, .idle:
+            let sessionID = recordFocusSession(run: run, completed: true, endedAt: Date(), includeZero: true)
+            enterRest(closing: run, focusSessionID: sessionID)
+            return
+        case .resting, .restPaused:
+            recordRest(run: run, endedAt: Date())
+        case .awaitingRestDecision, .idle:
             break
         }
         data.activeRun = nil
         NotificationService.cancelTimerNotification()
         persist()
         WindowCoordinator.showMainWindow()
+    }
+
+    /// Restarts the run's rest countdown from now. The focus time must already
+    /// be banked in `run.accumulatedFocusSeconds` and recorded by the caller.
+    private func enterRest(closing run: ActiveRun, focusSessionID: UUID?) {
+        let start = Date()
+        clock.refreshNow()
+        var next = run
+        next.phase = .resting
+        next.segmentStartedAt = start
+        next.targetEndAt = start.addingTimeInterval(run.restSeconds)
+        next.accumulatedFocusSeconds = 0
+        next.pausedRemainingSeconds = 0
+        next.focusSessionID = focusSessionID
+        next.restSegments = []
+        data.activeRun = next
+        persist()
+        scheduleCurrentNotification()
+        WindowCoordinator.hideMainWindow()
     }
 
     func dailySessions(on day: Date) -> [FocusSession] {
@@ -337,30 +372,18 @@ final class AppModel: ObservableObject {
         FocusStatistics.interval(ofLedgerDay: day, dayStartHour: data.dayStartHour)
     }
 
-    private func startTicker() {
-        ticker = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.tick()
-            }
-        }
-        RunLoop.main.add(ticker!, forMode: .common)
-    }
-
-    private func tick() {
-        now = Date()
-        recoverExpiredTimerIfNeeded()
-    }
-
     private func recoverExpiredTimerIfNeeded() {
         guard var run = data.activeRun, Date() >= run.targetEndAt else { return }
         switch run.phase {
         case .focusing:
             run.accumulatedFocusSeconds += max(0, run.targetEndAt.timeIntervalSince(run.segmentStartedAt))
+            appendSegment(&run.focusSegments, from: run.segmentStartedAt, until: run.targetEndAt, deadline: run.targetEndAt)
             run.phase = .awaitingFocusDecision
             data.activeRun = run
             persist()
             WindowCoordinator.showMainWindow()
         case .resting:
+            recordRest(run: run, endedAt: run.targetEndAt)
             run.phase = .awaitingRestDecision
             data.activeRun = run
             persist()
@@ -377,9 +400,28 @@ final class AppModel: ObservableObject {
         ))
     }
 
-    private func recordFocusSession(run: ActiveRun, completed: Bool, endedAt: Date) {
-        guard run.accumulatedFocusSeconds > 0 else { return }
-        data.sessions.append(FocusSession(
+    private func appendSegment(
+        _ segments: inout [TimedSegment]?,
+        from start: Date,
+        until end: Date,
+        deadline: Date
+    ) {
+        guard segments != nil else { return }
+        let stop = min(end, deadline)
+        if stop > start {
+            segments?.append(TimedSegment(startedAt: start, endedAt: stop))
+        }
+    }
+
+    @discardableResult
+    private func recordFocusSession(
+        run: ActiveRun,
+        completed: Bool,
+        endedAt: Date,
+        includeZero: Bool = false
+    ) -> UUID? {
+        guard includeZero || run.accumulatedFocusSeconds > 0 else { return nil }
+        let session = FocusSession(
             areaID: run.areaID,
             areaName: run.areaName,
             areaColorHex: run.areaColorHex,
@@ -387,8 +429,26 @@ final class AppModel: ObservableObject {
             endedAt: endedAt,
             focusedSeconds: run.accumulatedFocusSeconds,
             plannedSeconds: run.plannedFocusSeconds,
-            completed: completed
-        ))
+            completed: completed,
+            restedSeconds: 0,
+            focusSegments: run.focusSegments
+        )
+        data.sessions.append(session)
+        return session.id
+    }
+
+    private func recordRest(run: ActiveRun, endedAt: Date) {
+        guard let sessionID = run.focusSessionID,
+              let index = data.sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        let remaining = run.phase == .restPaused
+            ? run.pausedRemainingSeconds
+            : max(0, run.targetEndAt.timeIntervalSince(endedAt))
+        data.sessions[index].restedSeconds = min(run.restSeconds, max(0, run.restSeconds - remaining))
+        var segments = run.restSegments
+        if run.phase == .resting {
+            appendSegment(&segments, from: run.segmentStartedAt, until: endedAt, deadline: run.targetEndAt)
+        }
+        data.sessions[index].restSegments = segments
     }
 
     private func normalizeSelection() {
@@ -420,10 +480,18 @@ final class AppModel: ObservableObject {
     }
 
     private func persist() {
-        do {
-            try store.save(data)
-        } catch {
-            errorMessage = "无法保存本地数据：\(error.localizedDescription)"
+        // Encoding and writing the whole history happens off the main thread;
+        // the serial queue keeps write order identical to call order.
+        let snapshot = data
+        let store = self.store
+        saveQueue.async { [weak self] in
+            do {
+                try store.save(snapshot)
+            } catch {
+                Task { @MainActor [weak self] in
+                    self?.errorMessage = "无法保存本地数据：\(error.localizedDescription)"
+                }
+            }
         }
     }
 }

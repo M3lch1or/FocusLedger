@@ -73,12 +73,7 @@ struct TimerPageView: View {
                 title: model.activeRun?.areaName ?? "专注中",
                 subtitle: model.phase == .focusPaused ? "专注已暂停" : "保持专注，完成眼前这一件事。"
             )
-            ProgressRingCard(
-                text: DurationText.timer(model.remainingSeconds),
-                progress: model.timerProgress,
-                tint: .red,
-                caption: "已专注 \(DurationText.readable(model.currentFocusedSeconds))"
-            )
+            ProgressRingCard(clock: model.clock, mode: .focus)
             HStack {
                 if model.phase == .focusPaused {
                     Button("继续", systemImage: "play.fill") { model.resume() }
@@ -87,7 +82,7 @@ struct TimerPageView: View {
                     Button("暂停", systemImage: "pause.fill") { model.pause() }
                         .buttonStyle(.bordered)
                 }
-                Button("提前结束", systemImage: "stop.fill", role: .destructive) {
+                Button("中断专注", systemImage: "stop.fill", role: .destructive) {
                     model.interruptCurrentPhase()
                 }
                 .buttonStyle(.bordered)
@@ -129,12 +124,7 @@ struct TimerPageView: View {
                 title: "休息一下",
                 subtitle: model.phase == .restPaused ? "休息已暂停" : "离开屏幕、活动一下身体。"
             )
-            ProgressRingCard(
-                text: DurationText.timer(model.remainingSeconds),
-                progress: model.timerProgress,
-                tint: .green,
-                caption: "休息时间不计入专注统计"
-            )
+            ProgressRingCard(clock: model.clock, mode: .rest)
             HStack {
                 if model.phase == .restPaused {
                     Button("继续", systemImage: "play.fill") { model.resume() }
@@ -295,7 +285,9 @@ private struct PageHeading: View {
             Image(systemName: icon)
                 .font(.system(size: 36))
                 .foregroundStyle(.tint)
-                .symbolEffect(.pulse, options: .repeating, isActive: pulsesIcon)
+                // Finite pulses: the decision screen can stay up indefinitely,
+                // and .repeating would keep the symbol animating the whole time.
+                .symbolEffect(.pulse, options: .repeat(3), isActive: pulsesIcon)
             Text(title).font(.largeTitle.bold())
             Text(subtitle)
                 .foregroundStyle(.secondary)
@@ -304,11 +296,24 @@ private struct PageHeading: View {
     }
 }
 
+/// The live countdown ring. Observes the clock directly so a ticking timer
+/// re-renders only this card, not the whole timer page.
 private struct ProgressRingCard: View {
-    let text: String
-    let progress: Double
-    let tint: Color
-    let caption: String
+    enum Mode { case focus, rest }
+
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var clock: Clock
+    let mode: Mode
+
+    private var tint: Color {
+        mode == .focus ? .red : .green
+    }
+
+    private var caption: String {
+        mode == .focus
+            ? "已专注 \(DurationText.readable(model.currentFocusedSeconds))"
+            : "休息时间不计入专注统计"
+    }
 
     var body: some View {
         VStack(spacing: 16) {
@@ -316,14 +321,14 @@ private struct ProgressRingCard: View {
                 Circle()
                     .stroke(tint.opacity(0.12), lineWidth: 12)
                 Circle()
-                    .trim(from: 0, to: progress)
+                    .trim(from: 0, to: model.timerProgress)
                     .stroke(
                         LinearGradient(colors: [tint.opacity(0.75), tint], startPoint: .top, endPoint: .bottom),
                         style: StrokeStyle(lineWidth: 12, lineCap: .round)
                     )
                     .rotationEffect(.degrees(-90))
-                    .animation(.linear(duration: 0.25), value: progress)
-                Text(text)
+                    .animation(.linear(duration: 1.0), value: model.timerProgress)
+                Text(DurationText.timer(model.remainingSeconds))
                     .font(.system(size: 40, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(

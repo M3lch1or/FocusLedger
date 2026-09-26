@@ -66,6 +66,117 @@ private func session(
     #expect(FocusStatistics.total(on: day, from: sessions, dayStartHour: 5, calendar: calendar) == 4_800)
 }
 
+@Test func workPeriodAddsRecordedRestWithoutEstimatingLegacyRest() {
+    let calendar = utcCalendar()
+    let day = moment(2023, 11, 14, 0, calendar: calendar)
+    let areaID = UUID()
+    var sessions = (0..<4).map { hour in
+        session(
+            areaID: areaID,
+            startingAt: moment(2023, 11, 14, 9 + hour, calendar: calendar),
+            minutes: 50
+        )
+    }
+    for index in sessions.indices { sessions[index].restedSeconds = 10 * 60 }
+    let daily = FocusStatistics.sessions(on: day, from: sessions, dayStartHour: 5, calendar: calendar)
+
+    #expect(FocusStatistics.total(fromDaySessions: daily) == 200 * 60)
+    #expect(FocusStatistics.restTotal(fromDaySessions: daily) == 40 * 60)
+    #expect(FocusStatistics.workTotal(fromDaySessions: daily) == 240 * 60)
+
+    var legacy = sessions[0]
+    legacy.restedSeconds = nil
+    let withLegacy = daily + [legacy]
+    #expect(FocusStatistics.restTotal(fromDaySessions: withLegacy) == 40 * 60)
+    #expect(withLegacy.contains { $0.restedSeconds == nil })
+}
+
+@Test func workCategoriesKeepAreaColorsAndPlaceRestInItsStartHour() {
+    let calendar = utcCalendar()
+    let day = moment(2023, 11, 14, 0, calendar: calendar)
+    let redArea = UUID()
+    let blueArea = UUID()
+    var red = FocusSession(
+        areaID: redArea,
+        areaName: "算法题",
+        areaColorHex: "#FF0000",
+        startedAt: moment(2023, 11, 14, 9, 10, calendar: calendar),
+        endedAt: moment(2023, 11, 14, 10, calendar: calendar),
+        focusedSeconds: 50 * 60,
+        plannedSeconds: 50 * 60,
+        completed: true,
+        restedSeconds: 10 * 60
+    )
+    var blue = FocusSession(
+        areaID: blueArea,
+        areaName: "阅读",
+        areaColorHex: "#0000FF",
+        startedAt: moment(2023, 11, 14, 10, 15, calendar: calendar),
+        endedAt: moment(2023, 11, 14, 10, 35, calendar: calendar),
+        focusedSeconds: 20 * 60,
+        plannedSeconds: 20 * 60,
+        completed: true,
+        restedSeconds: 5 * 60
+    )
+    let daily = [red, blue]
+    let summaries = FocusStatistics.workSummaries(fromDaySessions: daily)
+    #expect(summaries.count == 3)
+    #expect(summaries.first(where: { $0.name == "算法题" })?.colorHex == "#FF0000")
+    #expect(summaries.first(where: { $0.name == "阅读" })?.seconds == 1200.0)
+    #expect(summaries.first(where: { $0.name == "休息" })?.seconds == 900.0)
+    #expect(summaries.first(where: { $0.name == "休息" })?.colorHex == FocusStatistics.restColorHex)
+
+    let blocks = FocusStatistics.workMinuteBlocks(
+        fromDaySessions: daily,
+        on: day,
+        dayStartHour: 5,
+        calendar: calendar
+    )
+    #expect(blocks.count == 4)
+    #expect(blocks.first(where: { $0.colorHex == "#FF0000" })?.minuteStart == 10.0)
+    #expect(blocks.first(where: { $0.colorHex == "#FF0000" })?.minuteEnd == 60.0)
+    #expect(blocks.first(where: { $0.colorHex == "#0000FF" })?.minuteStart == 15.0)
+    #expect(blocks.first(where: { $0.categoryID == FocusStatistics.restCategoryID })?.hourStart == moment(2023, 11, 14, 10, calendar: calendar))
+    #expect(blocks.reduce(0) { $0 + ($1.minuteEnd - $1.minuteStart) } == 85.0)
+
+    red.restedSeconds = nil
+    blue.restedSeconds = nil
+    #expect(FocusStatistics.workSummaries(fromDaySessions: [red, blue]).contains { $0.name == "休息" } == false)
+}
+
+@Test func minuteBlocksSplitAcrossHoursAndLeavePausedTimeBlank() {
+    let calendar = utcCalendar()
+    let day = moment(2023, 11, 14, 0, calendar: calendar)
+    let at: (Int, Int) -> Date = { hour, minute in
+        moment(2023, 11, 14, hour, minute, calendar: calendar)
+    }
+    let record = FocusSession(
+        areaID: UUID(),
+        areaName: "算法题",
+        areaColorHex: "#FF0000",
+        startedAt: at(10, 10),
+        endedAt: at(11, 10),
+        focusedSeconds: 40 * 60,
+        plannedSeconds: 50 * 60,
+        completed: false,
+        restedSeconds: 10 * 60,
+        focusSegments: [
+            TimedSegment(startedAt: at(10, 10), endedAt: at(10, 30)),
+            TimedSegment(startedAt: at(10, 50), endedAt: at(11, 10))
+        ],
+        restSegments: [TimedSegment(startedAt: at(11, 10), endedAt: at(11, 20))]
+    )
+    let blocks = FocusStatistics.workMinuteBlocks(
+        fromDaySessions: [record], on: day, dayStartHour: 5, calendar: calendar
+    )
+    let focus = blocks.filter { $0.categoryID != FocusStatistics.restCategoryID }
+    #expect(focus.count == 3)
+    #expect(focus.contains { $0.hourStart == at(10, 0) && $0.minuteStart == 10 && $0.minuteEnd == 30 })
+    #expect(focus.contains { $0.hourStart == at(10, 0) && $0.minuteStart == 50 && $0.minuteEnd == 60 })
+    #expect(focus.contains { $0.hourStart == at(11, 0) && $0.minuteStart == 0 && $0.minuteEnd == 10 })
+    #expect(blocks.contains { $0.categoryID == FocusStatistics.restCategoryID && $0.hourStart == at(11, 0) && $0.minuteStart == 10 && $0.minuteEnd == 20 })
+}
+
 @Test func lateNightSessionsCountTowardPreviousDay() {
     let calendar = utcCalendar()
     let day = moment(2023, 11, 14, 0, calendar: calendar)
@@ -219,4 +330,45 @@ private func session(
 
     let outOfRange = Data(#"{"dayStartHour":99}"#.utf8)
     #expect(try JSONDecoder().decode(AppData.self, from: outOfRange).dayStartHour == 23)
+}
+
+@Test func legacyFocusSessionHasUnknownRestAfterDecoding() throws {
+    let original = session(areaID: UUID(), startingAt: Date(), minutes: 50)
+    let encoded = try JSONEncoder().encode(original)
+    let decoded = try JSONDecoder().decode(FocusSession.self, from: encoded)
+    #expect(decoded.restedSeconds == nil)
+
+    var withRest = original
+    withRest.restedSeconds = 10 * 60
+    let roundTrip = try JSONDecoder().decode(FocusSession.self, from: JSONEncoder().encode(withRest))
+    #expect(roundTrip.restedSeconds == 600.0)
+}
+
+@Test func timedSegmentsSurvivePersistence() throws {
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    let segment = TimedSegment(startedAt: start, endedAt: start.addingTimeInterval(600))
+    var record = session(areaID: UUID(), startingAt: start, minutes: 10)
+    record.focusSegments = [segment]
+    record.restSegments = [TimedSegment(
+        startedAt: segment.endedAt,
+        endedAt: segment.endedAt.addingTimeInterval(120)
+    )]
+    let restored = try JSONDecoder().decode(FocusSession.self, from: JSONEncoder().encode(record))
+    #expect(restored.focusSegments == record.focusSegments)
+    #expect(restored.restSegments == record.restSegments)
+
+    let active = ActiveRun(
+        phase: .focusPaused,
+        areaID: record.areaID,
+        areaName: record.areaName,
+        areaColorHex: record.areaColorHex,
+        sessionStartedAt: start,
+        segmentStartedAt: start,
+        targetEndAt: segment.endedAt,
+        plannedFocusSeconds: 3000,
+        restSeconds: 600,
+        focusSegments: [segment]
+    )
+    let restoredRun = try JSONDecoder().decode(ActiveRun.self, from: JSONEncoder().encode(active))
+    #expect(restoredRun.focusSegments == [segment])
 }

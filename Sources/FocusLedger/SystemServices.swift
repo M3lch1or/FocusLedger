@@ -84,6 +84,13 @@ private final class StatusBarController: NSObject, NSMenuDelegate {
     private let statusItem: NSStatusItem
     private weak var model: AppModel?
     private var cancellable: AnyCancellable?
+    private var clockCancellable: AnyCancellable?
+    /// Skips refreshes that would not change a pixel (e.g. model noise while
+    /// a countdown is not moving).
+    private var lastRenderedKey: String?
+    /// Rebuilding a symbol image on every countdown tick is wasteful; the
+    /// (name, phase) pair fully determines it.
+    private var cachedSymbol: (key: String, image: NSImage)?
 
     init(model: AppModel) {
         self.model = model
@@ -95,6 +102,11 @@ private final class StatusBarController: NSObject, NSMenuDelegate {
         statusItem.menu = menu
 
         cancellable = model.objectWillChange.sink { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshButton()
+            }
+        }
+        clockCancellable = model.clock.objectWillChange.sink { [weak self] _ in
             Task { @MainActor in
                 self?.refreshButton()
             }
@@ -128,7 +140,18 @@ private final class StatusBarController: NSObject, NSMenuDelegate {
                 menu.addItem(item(title: "继续", action: #selector(resume)))
             }
             menu.addItem(item(title: "打开专注账本", action: #selector(showMainWindow)))
-            menu.addItem(item(title: "中断当前阶段", action: #selector(interruptCurrentPhase)))
+            let stopTitle: String
+            switch model.phase {
+            case .focusing, .focusPaused:
+                stopTitle = "中断专注并开始休息"
+            case .awaitingFocusDecision:
+                stopTitle = "开始休息"
+            case .resting, .restPaused:
+                stopTitle = "结束休息"
+            case .awaitingRestDecision, .idle:
+                stopTitle = "结束本轮"
+            }
+            menu.addItem(item(title: stopTitle, action: #selector(interruptCurrentPhase)))
         } else {
             menu.addItem(item(title: "打开专注账本", action: #selector(showMainWindow)))
         }
@@ -139,23 +162,32 @@ private final class StatusBarController: NSObject, NSMenuDelegate {
 
     private func refreshButton() {
         guard let button = statusItem.button, let model else { return }
-        button.title = "  \(model.menuBarText)"
+        let text = "  \(model.menuBarText)"
+        let symbolName = model.menuBarSystemImage
+        let phase = model.phase
+        let key = "\(text)|\(symbolName)|\(phase.rawValue)"
+        guard key != lastRenderedKey else { return }
+        lastRenderedKey = key
+
+        button.title = text
         button.imagePosition = .imageLeading
-        button.image = coloredSymbol(
-            named: model.menuBarSystemImage,
-            color: statusColor(for: model.phase)
-        )
+        button.image = symbolImage(named: symbolName, phase: phase)
         button.toolTip = model.activeRun.map { "\($0.areaName) · \(model.menuBarText)" } ?? "专注账本"
     }
 
-    private func coloredSymbol(named name: String, color: NSColor) -> NSImage? {
+    private func symbolImage(named name: String, phase: TimerPhase) -> NSImage? {
+        let key = "\(name)-\(phase.rawValue)"
+        if let cachedSymbol, cachedSymbol.key == key {
+            return cachedSymbol.image
+        }
         let sizeConfiguration = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        let colorConfiguration = NSImage.SymbolConfiguration(paletteColors: [color])
+        let colorConfiguration = NSImage.SymbolConfiguration(paletteColors: [statusColor(for: phase)])
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(sizeConfiguration.applying(colorConfiguration)) else {
             return nil
         }
         image.isTemplate = false
+        cachedSymbol = (key, image)
         return image
     }
 
