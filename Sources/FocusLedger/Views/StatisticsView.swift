@@ -43,9 +43,6 @@ struct StatisticsView: View {
         let minuteBlocks: [WorkMinuteBlock]
     }
 
-    /// Ticks every three hours starting at the boundary hour itself, so the
-    /// axis states the day's real span (e.g. 4点 → 次日 1点) instead of
-    /// midnight-anchored marks.
     private func hourlyTickDates(of buckets: [HourBucket]) -> [Date] {
         stride(from: 0, to: buckets.count, by: 3).map { buckets[$0].startsAt }
     }
@@ -57,19 +54,6 @@ struct StatisticsView: View {
         return "\(start) — \(end)"
     }
 
-    /// Shows the date too when the session ran past midnight, so a 01:30 record
-    /// listed under the previous day does not read as a mistake.
-    private func timeText(for session: FocusSession) -> String {
-        let sameCalendarDay = Calendar.current.isDate(
-            session.startedAt,
-            inSameDayAs: model.statisticsDate
-        )
-        return session.startedAt.formatted(
-            date: sameCalendarDay ? .omitted : .abbreviated,
-            time: .shortened
-        )
-    }
-
     private static let rangeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
@@ -77,42 +61,51 @@ struct StatisticsView: View {
         return formatter
     }()
 
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    private var isToday: Bool {
+        let todayLedger = FocusStatistics.ledgerDay(of: Date(), dayStartHour: model.dayStartHour)
+        return Calendar.current.isDate(model.statisticsDate, inSameDayAs: todayLedger)
+    }
+
+    private func goToPreviousDay() {
+        withAnimation(.snappy(duration: 0.2)) {
+            if let prev = Calendar.current.date(byAdding: .day, value: -1, to: model.statisticsDate) {
+                model.statisticsDate = prev
+            }
+        }
+    }
+
+    private func goToNextDay() {
+        withAnimation(.snappy(duration: 0.2)) {
+            if let next = Calendar.current.date(byAdding: .day, value: 1, to: model.statisticsDate) {
+                model.statisticsDate = next
+            }
+        }
+    }
+
+    private func goToToday() {
+        withAnimation(.snappy(duration: 0.2)) {
+            model.statisticsDate = FocusStatistics.ledgerDay(of: Date(), dayStartHour: model.dayStartHour)
+        }
+    }
+
     var body: some View {
         let stats = dayStats
         return ScrollViewReader { scrollProxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("每日统计").font(.largeTitle.bold())
-                            Text("本日范围：\(dayRangeText)")
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 10) {
-                            DatePicker(
-                                "日期",
-                                selection: $model.statisticsDate,
-                                displayedComponents: .date
-                            )
-                            .labelsHidden()
-                            DayBoundaryPicker()
-                        }
-                    }
+                    headerSection
 
-                    TotalCard(
-                        workSeconds: stats.workSeconds,
-                        focusSeconds: stats.focusSeconds,
-                        restSeconds: stats.restSeconds
-                    )
+                    metricsSection(stats)
 
                     if stats.summaries.isEmpty {
-                        ContentUnavailableView(
-                            "这一天还没有专注记录",
-                            systemImage: "chart.bar.xaxis",
-                            description: Text("完成或提前结束一轮专注后，记录会显示在这里。")
-                        )
-                        .frame(minHeight: 260)
+                        emptyStateView
                     } else {
                         areaShareSection(stats)
                         hourlySection(stats)
@@ -135,68 +128,253 @@ struct StatisticsView: View {
         }
         .navigationTitle("每日统计")
         .onAppear {
-            // The page opens on the current ledger day, which may be yesterday
-            // before the configured day boundary.
             model.statisticsDate = FocusStatistics.ledgerDay(
                 of: Date(), dayStartHour: model.dayStartHour
             )
         }
     }
 
+    // MARK: - Header
+    private var headerSection: some View {
+        HStack(alignment: .center) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("每日统计")
+                        .font(.largeTitle.bold())
+                    if isToday {
+                        Text("今日")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.brand)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.brand.opacity(0.12), in: Capsule())
+                    }
+                }
+                Text("统计区间：\(dayRangeText)")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            HStack(spacing: 10) {
+                DayBoundaryMenu()
+                dateNavigator
+            }
+        }
+    }
+
+    private var dateNavigator: some View {
+        HStack(spacing: 5) {
+            Button(action: goToPreviousDay) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("上一天")
+
+            DatePicker(
+                "日期",
+                selection: $model.statisticsDate,
+                displayedComponents: .date
+            )
+            .labelsHidden()
+            .datePickerStyle(.compact)
+
+            Button(action: goToNextDay) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("下一天")
+
+            if !isToday {
+                Button("回到今天", action: goToToday)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+        }
+        .padding(4)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    // MARK: - Metric Cards Deck
+    private func metricsSection(_ stats: DayStats) -> some View {
+        let focusEfficiency: String? = stats.workSeconds > 0
+            ? "\(Int((stats.focusSeconds / stats.workSeconds * 100).rounded()))%"
+            : nil
+
+        let completedCount = stats.sessions.filter(\.completed).count
+        let avgFocusMins = stats.sessions.isEmpty ? 0 : Int((stats.focusSeconds / Double(stats.sessions.count) / 60).rounded())
+
+        return LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 155), spacing: 14)],
+            spacing: 14
+        ) {
+            MetricCard(
+                title: "工作周期",
+                value: durationText(stats.workSeconds),
+                subtitle: "专注与休息总投入",
+                icon: "hourglass",
+                accentColor: Color.brand
+            )
+
+            MetricCard(
+                title: "净专注时间",
+                value: durationText(stats.focusSeconds),
+                subtitle: focusEfficiency.map { "占比 \($0)" } ?? "暂无投入",
+                icon: "brain.head.profile",
+                accentColor: .indigo,
+                badge: focusEfficiency.map { "心流率 \($0)" }
+            )
+
+            MetricCard(
+                title: "有效休息",
+                value: durationText(stats.restSeconds),
+                subtitle: "身心调节与恢复",
+                icon: "cup.and.saucer.fill",
+                accentColor: .green
+            )
+
+            MetricCard(
+                title: "专注轮次",
+                value: "\(stats.sessions.count) 轮",
+                subtitle: stats.sessions.isEmpty ? "今日暂无记录" : "均 \(avgFocusMins) 分钟/轮",
+                icon: "checkmark.seal.fill",
+                accentColor: .orange,
+                badge: stats.sessions.isEmpty ? nil : "\(completedCount) 轮达标"
+            )
+        }
+    }
+
+    private func durationText(_ seconds: TimeInterval) -> String {
+        seconds == 0 ? "0 分钟" : DurationText.readable(seconds)
+    }
+
+    // MARK: - Empty State
+    private var emptyStateView: some View {
+        ContentUnavailableView {
+            Label("这一天还没有专注记录", systemImage: "chart.bar.xaxis")
+        } description: {
+            Text("完成或提前结束一轮专注后，工作分析和记录会显示在这里。")
+        } actions: {
+            if isToday {
+                Button("开始今日第一轮专注") {
+                    model.selectedPage = .timer
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+            }
+        }
+        .frame(minHeight: 260)
+        .padding(.vertical, 20)
+    }
+
+    // MARK: - Area Share Section
     private func areaShareSection(_ stats: DayStats) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("领域占比").font(.title2.bold())
-            HStack(spacing: 28) {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Label("领域分布与占比", systemImage: "chart.pie.fill")
+                    .font(.title2.bold())
+                Spacer()
+                Text("共 \(stats.summaries.count) 项分类")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 32) {
+                // Donut Chart
                 ZStack {
                     Chart(stats.summaries) { summary in
                         SectorMark(
                             angle: .value("工作时长", summary.seconds),
-                            innerRadius: .ratio(0.62),
-                            angularInset: 1.5
+                            innerRadius: .ratio(0.64),
+                            angularInset: 2.0
                         )
                         .foregroundStyle(Color(hex: summary.colorHex))
                         .cornerRadius(4)
                     }
-                    .frame(width: 188, height: 188)
+                    .frame(width: 196, height: 196)
+
                     VStack(spacing: 3) {
                         Text(DurationText.readable(stats.workSeconds))
-                            .font(.subheadline.weight(.semibold))
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
                             .multilineTextAlignment(.center)
-                        Text("工作周期")
-                            .font(.caption)
+                        Text("总周期")
+                            .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 10)
                 }
-                VStack(alignment: .leading, spacing: 10) {
+
+                // Progress Bars List
+                VStack(spacing: 12) {
                     ForEach(stats.summaries) { summary in
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(Color(hex: summary.colorHex))
-                                .frame(width: 9, height: 9)
-                            Text(summary.name)
-                            Spacer()
-                            Text(DurationText.readable(summary.seconds))
-                                .foregroundStyle(.secondary)
-                            Text("\(sharePercent(of: summary, total: stats.workSeconds))%")
-                                .monospacedDigit()
-                                .frame(minWidth: 38, alignment: .trailing)
+                        let percent = sharePercent(of: summary, total: stats.workSeconds)
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(Color(hex: summary.colorHex))
+                                    .frame(width: 8, height: 8)
+                                Text(summary.name)
+                                    .font(.callout.weight(.medium))
+                                Spacer()
+                                Text(DurationText.readable(summary.seconds))
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                Text("\(percent)%")
+                                    .font(.callout.monospacedDigit().weight(.semibold))
+                                    .frame(minWidth: 42, alignment: .trailing)
+                            }
+
+                            // Visual bar
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(Color.primary.opacity(0.06))
+                                        .frame(height: 5)
+                                    Capsule()
+                                        .fill(Color(hex: summary.colorHex))
+                                        .frame(
+                                            width: max(4, geo.size.width * CGFloat(percent) / 100),
+                                            height: 5
+                                        )
+                                }
+                            }
+                            .frame(height: 5)
                         }
-                        .font(.callout)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(20)
+            .padding(22)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
+            )
             .hoverLift()
         }
     }
 
+    // MARK: - Hourly Section
     private func hourlySection(_ stats: DayStats) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("工作时间段分布").font(.title2.bold())
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Label("时间段分布", systemImage: "waveform.path.ecg")
+                    .font(.title2.bold())
+                Spacer()
+                Text("每列代表一小时 · 还原全天专注节奏")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
                 Chart {
                     ForEach(stats.hourlyBuckets) { bucket in
                         RectangleMark(
@@ -205,8 +383,8 @@ struct StatisticsView: View {
                             yStart: .value("分钟开始", 0),
                             yEnd: .value("分钟结束", 60)
                         )
-                        .foregroundStyle(Color.primary.opacity(0.045))
-                        .cornerRadius(2)
+                        .foregroundStyle(Color.primary.opacity(0.035))
+                        .cornerRadius(3)
                     }
                     ForEach(stats.minuteBlocks) { block in
                         RectangleMark(
@@ -215,59 +393,84 @@ struct StatisticsView: View {
                             yStart: .value("分钟开始", block.minuteStart),
                             yEnd: .value("分钟结束", block.minuteEnd)
                         )
-                        .foregroundStyle(Color(hex: block.colorHex).opacity(0.74))
-                        .cornerRadius(2)
+                        .foregroundStyle(Color(hex: block.colorHex).opacity(0.82))
+                        .cornerRadius(3)
                     }
                 }
                 .chartXAxis {
                     AxisMarks(values: hourlyTickDates(of: stats.hourlyBuckets)) { _ in
-                        AxisGridLine().foregroundStyle(Color.secondary.opacity(0.10))
+                        AxisGridLine().foregroundStyle(Color.secondary.opacity(0.08))
                         AxisValueLabel(format: HourLabelFormatStyle())
                     }
                 }
                 .chartYAxisLabel("分钟")
                 .chartYAxis {
                     AxisMarks(values: [0, 15, 30, 45, 60]) { _ in
-                        AxisGridLine().foregroundStyle(Color.secondary.opacity(0.12))
+                        AxisGridLine().foregroundStyle(Color.secondary.opacity(0.08))
                         AxisValueLabel()
                     }
                 }
                 .chartYScale(domain: 0...60)
                 .chartXScale(domain: model.ledgerInterval(for: model.statisticsDate).start...model.ledgerInterval(for: model.statisticsDate).end)
-                .frame(height: 240)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 115), spacing: 8)], alignment: .leading, spacing: 6) {
+                .frame(height: 230)
+
+                // Category chips
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 120), spacing: 8)],
+                    alignment: .leading,
+                    spacing: 8
+                ) {
                     ForEach(stats.summaries) { summary in
                         HStack(spacing: 6) {
-                            Circle().fill(Color(hex: summary.colorHex)).frame(width: 8, height: 8)
+                            Circle().fill(Color(hex: summary.colorHex)).frame(width: 7, height: 7)
                             Text(summary.name).lineLimit(1)
                         }
                         .font(.caption)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color(hex: summary.colorHex).opacity(0.1), in: Capsule())
                     }
                 }
-                Text("每列是一小时，色块的高度和位置对应这小时内的实际分钟")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
-            .padding(20)
+            .padding(22)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
+            )
             .hoverLift()
         }
     }
 
+    // MARK: - Sessions Section
     private func sessionsSection(_ stats: DayStats) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             Button {
-                isSessionsExpanded.toggle()
+                withAnimation(.snappy(duration: 0.25)) {
+                    isSessionsExpanded.toggle()
+                }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Image(systemName: "chevron.right")
                         .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
                         .rotationEffect(.degrees(isSessionsExpanded ? 90 : 0))
-                    Text("专注记录").font(.title2.bold())
+
+                    Label("专注记录明细", systemImage: "list.bullet.rectangle.portrait.fill")
+                        .font(.title2.bold())
+
                     Text("\(stats.sessions.count) 轮")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.06), in: Capsule())
+
                     Spacer()
+
+                    Text(isSessionsExpanded ? "收起" : "展开明细")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 .contentShape(Rectangle())
@@ -276,47 +479,104 @@ struct StatisticsView: View {
             .accessibilityValue(isSessionsExpanded ? "已展开" : "已收起")
 
             if isSessionsExpanded {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(spacing: 10) {
                     ForEach(stats.sessions) { session in
-                        sessionRow(session)
-                            .padding(.vertical, 5)
-                        Divider()
+                        sessionCard(session)
                     }
                 }
-                .padding(.top, 12)
+                .padding(.top, 6)
             }
         }
-        .padding(20)
+        .padding(22)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
+        )
         .hoverLift()
     }
 
-    private func sessionRow(_ session: FocusSession) -> some View {
-        HStack(spacing: 12) {
-            Circle()
+    private func sessionCard(_ session: FocusSession) -> some View {
+        HStack(spacing: 14) {
+            // Area color accent bar
+            RoundedRectangle(cornerRadius: 2)
                 .fill(Color(hex: session.areaColorHex))
-                .frame(width: 10, height: 10)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(session.areaName).fontWeight(.medium)
-                Text(timeText(for: session))
+                .frame(width: 4, height: 38)
+
+            // Area name and time range
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(session.areaName)
+                        .font(.headline)
+
+                    if session.completed {
+                        HStack(spacing: 3) {
+                            Image(systemName: "checkmark.circle.fill")
+                            Text("达标")
+                        }
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.green.opacity(0.12), in: Capsule())
+                    } else {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.uturn.backward.circle.fill")
+                            Text("提前中断")
+                        }
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.12), in: Capsule())
+                    }
+                }
+
+                Text(sessionTimeString(for: session))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
             Spacer()
-            if !session.completed {
-                Text("提前结束")
+
+            // Durations
+            VStack(alignment: .trailing, spacing: 3) {
+                HStack(spacing: 6) {
+                    Image(systemName: "brain.head.profile")
+                        .font(.caption)
+                        .foregroundStyle(Color.brand)
+                    Text("专注 \(DurationText.readable(session.focusedSeconds))")
+                        .font(.callout.weight(.medium))
+                }
+                .monospacedDigit()
+
+                HStack(spacing: 6) {
+                    Image(systemName: "cup.and.saucer.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(session.restedSeconds.map {
+                        $0 == 0 ? "休息 0 分钟" : "休息 \(DurationText.readable($0))"
+                    } ?? "休息未记录")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                }
+                .monospacedDigit()
             }
-            VStack(alignment: .trailing, spacing: 3) {
-                Text("专注 \(DurationText.readable(session.focusedSeconds))")
-                Text(session.restedSeconds.map {
-                    $0 == 0 ? "休息 0 分钟" : "休息 \(DurationText.readable($0))"
-                } ?? "休息未记录")
-                    .foregroundStyle(.secondary)
-            }
-            .monospacedDigit()
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func sessionTimeString(for session: FocusSession) -> String {
+        let sameCalendarDay = Calendar.current.isDate(
+            session.startedAt,
+            inSameDayAs: model.statisticsDate
+        )
+        let prefix = sameCalendarDay ? "" : "\(session.startedAt.formatted(date: .abbreviated, time: .omitted)) "
+        let start = Self.timeFormatter.string(from: session.startedAt)
+        let end = Self.timeFormatter.string(from: session.endedAt)
+        return "\(prefix)\(start) — \(end)"
     }
 
     private func sharePercent(of summary: WorkCategorySummary, total totalSeconds: TimeInterval) -> Int {
@@ -339,70 +599,85 @@ private struct HourLabelFormatStyle: FormatStyle {
     }
 }
 
-private struct DayBoundaryPicker: View {
-    @EnvironmentObject private var model: AppModel
+private struct MetricCard: View {
+    let title: String
+    let value: String
+    let subtitle: String
+    let icon: String
+    let accentColor: Color
+    var badge: String? = nil
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text("每天从")
-            Picker("统计日分界", selection: $model.dayStartHour) {
-                ForEach(0..<24, id: \.self) { hour in
-                    Text(String(format: "%02d:00", hour)).tag(hour)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(accentColor.opacity(0.14))
+                        .frame(width: 28, height: 28)
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(accentColor)
+                }
+                Spacer()
+                if let badge {
+                    Text(badge)
+                        .font(.system(size: 10, weight: .semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(accentColor.opacity(0.12), in: Capsule())
+                        .foregroundStyle(accentColor)
                 }
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            Text("起算")
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(value)
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            Text(subtitle)
+                .font(.system(size: 11))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
         }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .help("跨过凌晨的专注会按这个分界计入前一天")
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+        )
+        .hoverLift()
     }
 }
 
-private struct TotalCard: View {
-    let workSeconds: TimeInterval
-    let focusSeconds: TimeInterval
-    let restSeconds: TimeInterval
-
-    private func duration(_ seconds: TimeInterval) -> String {
-        seconds == 0 ? "0 分钟" : DurationText.readable(seconds)
-    }
+private struct DayBoundaryMenu: View {
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("工作周期时间")
-                    .font(.headline)
-                    .foregroundStyle(.white.opacity(0.8))
-                Text(duration(workSeconds))
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                HStack(spacing: 20) {
-                    Text("专注 \(duration(focusSeconds))")
-                    Text("休息 \(duration(restSeconds))")
+        Menu {
+            Picker("统计日分界起算点", selection: $model.dayStartHour) {
+                ForEach(0..<24, id: \.self) { hour in
+                    Text(String(format: "%02d:00 起算", hour)).tag(hour)
                 }
-                .font(.subheadline)
-                .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.9))
             }
-            Spacer()
-            Image(systemName: "clock.fill")
-                .font(.system(size: 30))
-                .foregroundStyle(.white)
-                .padding(16)
-                .background(.white.opacity(0.16), in: Circle())
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 11))
+                Text(String(format: "%02d:00 起算", model.dayStartHour))
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
         }
-        .padding(24)
-        .background(
-            LinearGradient(
-                colors: [Color.brandDeep, Color.brand],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            ),
-            in: RoundedRectangle(cornerRadius: 16)
-        )
-        .shadow(color: Color.brandDeep.opacity(0.35), radius: 10, y: 4)
+        .menuStyle(.borderlessButton)
+        .help("日分界起算时间：跨过凌晨的专注按此分界归入前一天")
     }
 }
