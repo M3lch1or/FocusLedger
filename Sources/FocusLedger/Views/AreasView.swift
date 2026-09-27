@@ -23,12 +23,49 @@ enum AreaPalette {
     ]
 }
 
+// MARK: - YearMonth Helper
+struct YearMonth: Hashable, Comparable, Identifiable {
+    var id: String { String(format: "%04d-%02d", year, month) }
+    let year: Int
+    let month: Int
+
+    static func < (lhs: YearMonth, rhs: YearMonth) -> Bool {
+        if lhs.year != rhs.year {
+            return lhs.year < rhs.year
+        }
+        return lhs.month < rhs.month
+    }
+
+    var displayString: String {
+        String(format: "%d年%02d月", year, month)
+    }
+
+    func adding(months: Int) -> YearMonth {
+        let totalMonths = (year * 12 + (month - 1)) + months
+        let newYear = totalMonths / 12
+        let newMonth = (totalMonths % 12) + 1
+        return YearMonth(year: newYear, month: newMonth)
+    }
+
+    static var current: YearMonth {
+        let comps = Calendar.current.dateComponents([.year, .month], from: Date())
+        return YearMonth(year: comps.year ?? 2026, month: comps.month ?? 9)
+    }
+}
+
+// MARK: - Statistics Time Scope
+enum StatisticsTimeScope: Hashable, Equatable {
+    case allTime
+    case month(YearMonth)
+}
+
 // MARK: - Main Areas View
 struct AreasView: View {
     @EnvironmentObject private var model: AppModel
     @State private var newName = ""
     @State private var selectedColor = AreaPalette.colors[0]
     @State private var areaToDelete: FocusArea? = nil
+    @State private var timeScope: StatisticsTimeScope = .allTime
 
     private struct PresetSuggestion {
         let title: String
@@ -45,45 +82,126 @@ struct AreasView: View {
         PresetSuggestion(title: "🏃 运动", colorHex: "#30D158"),
     ]
 
-    private var allFocusedSeconds: TimeInterval {
-        model.sessions.reduce(0) { $0 + $1.focusedSeconds }
+    // MARK: - Scoped Sessions & Stats
+    private func filterSessions(for scope: StatisticsTimeScope) -> [FocusSession] {
+        let dayStartHour = model.data.dayStartHour
+        let calendar = Calendar.current
+
+        switch scope {
+        case .allTime:
+            return model.sessions
+        case .month(let ym):
+            return model.sessions.filter { session in
+                let ledgerDay = FocusStatistics.ledgerDay(
+                    of: session.startedAt,
+                    dayStartHour: dayStartHour,
+                    calendar: calendar
+                )
+                let comps = calendar.dateComponents([.year, .month], from: ledgerDay)
+                return comps.year == ym.year && comps.month == ym.month
+            }
+        }
     }
 
-    private struct AreaStatItem {
-        let area: FocusArea
+    private struct AreaStatItem: Identifiable {
+        var id: String { "\(areaID.uuidString)-\(name)" }
+        let areaID: UUID
+        let name: String
+        let colorHex: String
+        let isCurrentArea: Bool
         let totalSeconds: TimeInterval
         let count: Int
         let share: Double
     }
 
     private var areaStatsList: [AreaStatItem] {
-        let totalAll = allFocusedSeconds
-        return model.areas.map { area in
-            let sessions = model.sessions.filter { $0.areaID == area.id }
-            let total = sessions.reduce(0) { $0 + $1.focusedSeconds }
+        let scoped = filterSessions(for: timeScope)
+        let totalScopedSeconds = scoped.reduce(0) { $0 + $1.focusedSeconds }
+
+        let activeAreasMap = Dictionary(uniqueKeysWithValues: model.areas.map { ($0.id, $0) })
+        let groupedSessions = Dictionary(grouping: scoped) { $0.areaID }
+
+        var items: [AreaStatItem] = []
+
+        // 1. 包含所有当前现有领域（即便当前月份下暂无记录也完整展示）
+        for area in model.areas {
+            let sessions = groupedSessions[area.id] ?? []
+            let seconds = sessions.reduce(0) { $0 + $1.focusedSeconds }
             let count = sessions.count
-            let share = totalAll > 0 ? (total / totalAll) : 0.0
-            return AreaStatItem(
-                area: area,
-                totalSeconds: total,
+            let share = totalScopedSeconds > 0 ? (seconds / totalScopedSeconds) : 0.0
+
+            items.append(AreaStatItem(
+                areaID: area.id,
+                name: area.name,
+                colorHex: area.colorHex,
+                isCurrentArea: true,
+                totalSeconds: seconds,
                 count: count,
                 share: share
-            )
-        }.sorted {
+            ))
+        }
+
+        // 2. 防范性保留：包含所有已删除但在当前时间范围内产生过专注记录的领域
+        for (areaID, sessions) in groupedSessions where activeAreasMap[areaID] == nil {
+            guard let sample = sessions.first else { continue }
+            let seconds = sessions.reduce(0) { $0 + $1.focusedSeconds }
+            guard seconds > 0 || !sessions.isEmpty else { continue }
+            let count = sessions.count
+            let share = totalScopedSeconds > 0 ? (seconds / totalScopedSeconds) : 0.0
+
+            items.append(AreaStatItem(
+                areaID: areaID,
+                name: sample.areaName,
+                colorHex: sample.areaColorHex,
+                isCurrentArea: false,
+                totalSeconds: seconds,
+                count: count,
+                share: share
+            ))
+        }
+
+        // 排序规则：时长多者居前；若时长相同，现有领域优先，再按名称字母排
+        return items.sorted {
             if $0.totalSeconds != $1.totalSeconds {
                 return $0.totalSeconds > $1.totalSeconds
             }
-            return $0.area.createdAt < $1.area.createdAt
+            if $0.isCurrentArea != $1.isCurrentArea {
+                return $0.isCurrentArea && !$1.isCurrentArea
+            }
+            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
     }
 
+    private var otherHistoricalMonths: [YearMonth] {
+        let dayStartHour = model.data.dayStartHour
+        let calendar = Calendar.current
+        let currentYM = YearMonth.current
+        let lastYM = currentYM.adding(months: -1)
+
+        let monthsSet = Set(model.sessions.compactMap { session -> YearMonth? in
+            let ledgerDay = FocusStatistics.ledgerDay(
+                of: session.startedAt,
+                dayStartHour: dayStartHour,
+                calendar: calendar
+            )
+            let comps = calendar.dateComponents([.year, .month], from: ledgerDay)
+            guard let y = comps.year, let m = comps.month else { return nil }
+            return YearMonth(year: y, month: m)
+        })
+
+        return monthsSet
+            .filter { $0 != currentYM && $0 != lastYM }
+            .sorted(by: >)
+    }
+
+    // MARK: - Body
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
                 // MARK: 1. 主板块：现有领域与新建
                 currentAreasSection
 
-                // MARK: 2. 次级板块：投入数据分析（精简展示）
+                // MARK: 2. 次级板块：投入数据分析（带时间范围选择与防范性保留）
                 statisticsSection
             }
             .padding(.horizontal, 28)
@@ -114,7 +232,11 @@ struct AreasView: View {
                 let count = model.sessions.filter { $0.areaID == area.id }.count
                 let seconds = model.sessions.filter { $0.areaID == area.id }.reduce(0) { $0 + $1.focusedSeconds }
                 let durText = seconds > 0 ? DurationText.readable(seconds) : "0 分钟"
-                Text("确定要删除“\(area.name)”吗？\n该领域的历史专注记录（共 \(count) 次，累计 \(durText)）仍将被安全保留在统计中。")
+                if count > 0 {
+                    Text("确定要删除领域“\(area.name)”吗？\n\n【防范性保留说明】\n删除仅将其从未来的计时选择列表中移除。您过去在该领域投入的全部专注时间（共 \(count) 次，累计 \(durText)）将永久完整保留，并在下方的「投入数据概览」与「每日统计」中继续永久记录与展示。")
+                } else {
+                    Text("确定要删除领域“\(area.name)”吗？该领域尚未产生专注记录，删除后将直接移除。")
+                }
             }
         }
     }
@@ -231,24 +353,24 @@ struct AreasView: View {
         newName = ""
     }
 
-    // MARK: - Section 2: 投入数据分析 (次级板块，精简展示)
+    // MARK: - Section 2: 投入数据分析 (次级板块，精简展示 + 时间范围选择)
     private var statisticsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("投入数据概览")
-                    .font(.system(.title3, design: .rounded, weight: .bold))
+            // 标题与时间范围选择控制器
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("投入数据概览")
+                        .font(.system(.title3, design: .rounded, weight: .bold))
 
-                Text("历史专注分布")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-
-                Spacer()
-
-                if allFocusedSeconds > 0 {
-                    Text("全历史累计 \(DurationText.readable(allFocusedSeconds)) · 共 \(model.sessions.count) 轮")
+                    Text(scopeSubtitleText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+
+                Spacer()
+
+                // 时间选择控件（默认全部历史，可切换至具体月份）
+                scopeControlView
             }
 
             if model.sessions.isEmpty {
@@ -272,7 +394,7 @@ struct AreasView: View {
                     // 表头
                     HStack(spacing: 12) {
                         Text("领域")
-                            .frame(minWidth: 120, alignment: .leading)
+                            .frame(minWidth: 140, alignment: .leading)
                         Text("累计专注")
                             .frame(width: 110, alignment: .leading)
                         Text("轮次")
@@ -289,56 +411,79 @@ struct AreasView: View {
                     Divider()
 
                     // 数据行
-                    ForEach(Array(areaStatsList.enumerated()), id: \.element.area.id) { index, stats in
-                        HStack(spacing: 12) {
-                            // 领域名称与颜色
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(Color(hex: stats.area.colorHex))
-                                    .frame(width: 10, height: 10)
-                                Text(stats.area.name)
-                                    .font(.system(.subheadline, design: .rounded, weight: .medium))
-                                    .lineLimit(1)
-                            }
-                            .frame(minWidth: 120, alignment: .leading)
-
-                            // 累计专注时长
-                            Text(stats.totalSeconds > 0 ? DurationText.readable(stats.totalSeconds) : "0 分钟")
-                                .font(.system(.subheadline, design: .rounded))
-                                .frame(width: 110, alignment: .leading)
-
-                            // 轮次
-                            Text("\(stats.count) 次")
-                                .font(.system(.subheadline, design: .rounded))
+                    let statsList = areaStatsList
+                    if statsList.isEmpty || statsList.allSatisfy({ $0.totalSeconds == 0 }) {
+                        HStack {
+                            Spacer()
+                            Text("该时间范围内暂无专注记录")
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
-                                .frame(width: 60, alignment: .leading)
+                                .padding(.vertical, 16)
+                            Spacer()
+                        }
+                    } else {
+                        ForEach(Array(statsList.enumerated()), id: \.element.id) { index, stats in
+                            HStack(spacing: 12) {
+                                // 领域名称与颜色
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(Color(hex: stats.colorHex))
+                                        .frame(width: 10, height: 10)
 
-                            // 占比进度条
-                            HStack(spacing: 8) {
-                                GeometryReader { geo in
-                                    ZStack(alignment: .leading) {
-                                        Capsule()
-                                            .fill(Color.primary.opacity(0.06))
-                                        Capsule()
-                                            .fill(Color(hex: stats.area.colorHex))
-                                            .frame(width: max(0, min(geo.size.width, geo.size.width * CGFloat(stats.share))))
+                                    Text(stats.name)
+                                        .font(.system(.subheadline, design: .rounded, weight: .medium))
+                                        .lineLimit(1)
+
+                                    if !stats.isCurrentArea {
+                                        Text("历史保留")
+                                            .font(.system(size: 9, weight: .medium))
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(.secondary.opacity(0.12), in: Capsule())
+                                            .foregroundStyle(.secondary)
+                                            .help("该领域已被删除，但以往的专注记录已被永久安全保留")
                                     }
                                 }
-                                .frame(height: 6)
+                                .frame(minWidth: 140, alignment: .leading)
 
-                                Text(String(format: "%.1f%%", stats.share * 100))
-                                    .font(.system(.caption, design: .monospaced))
+                                // 累计专注时长
+                                Text(stats.totalSeconds > 0 ? DurationText.readable(stats.totalSeconds) : "0 分钟")
+                                    .font(.system(.subheadline, design: .rounded))
+                                    .frame(width: 110, alignment: .leading)
+
+                                // 轮次
+                                Text("\(stats.count) 次")
+                                    .font(.system(.subheadline, design: .rounded))
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 44, alignment: .trailing)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
+                                    .frame(width: 60, alignment: .leading)
 
-                        if index < areaStatsList.count - 1 {
-                            Divider()
-                                .padding(.leading, 16)
+                                // 占比进度条
+                                HStack(spacing: 8) {
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule()
+                                                .fill(Color.primary.opacity(0.06))
+                                            Capsule()
+                                                .fill(Color(hex: stats.colorHex))
+                                                .frame(width: max(0, min(geo.size.width, geo.size.width * CGFloat(stats.share))))
+                                        }
+                                    }
+                                    .frame(height: 6)
+
+                                    Text(String(format: "%.1f%%", stats.share * 100))
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 44, alignment: .trailing)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+
+                            if index < statsList.count - 1 {
+                                Divider()
+                                    .padding(.leading, 16)
+                            }
                         }
                     }
                 }
@@ -348,6 +493,160 @@ struct AreasView: View {
                         .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
                 }
             }
+        }
+    }
+
+    // MARK: - Scope Controls
+    private var scopeControlView: some View {
+        HStack(spacing: 6) {
+            // 当选中具体月份时，显示快捷上个月/下个月步进箭头
+            if case .month(let ym) = timeScope {
+                Button {
+                    timeScope = .month(ym.adding(months: -1))
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                }
+                .help("上一个月")
+
+                Button {
+                    let next = ym.adding(months: 1)
+                    if next <= YearMonth.current {
+                        timeScope = .month(next)
+                    }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(ym >= YearMonth.current)
+                .opacity(ym >= YearMonth.current ? 0.35 : 1.0)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+                }
+                .help("下一个月")
+            }
+
+            // 范围选择菜单
+            Menu {
+                // 全部历史（默认项）
+                Button {
+                    timeScope = .allTime
+                } label: {
+                    HStack {
+                        Text("全部历史 (历史到今天)")
+                        if timeScope == .allTime {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+
+                Divider()
+
+                // 本月
+                Button {
+                    timeScope = .month(YearMonth.current)
+                } label: {
+                    HStack {
+                        Text("本月 (\(YearMonth.current.displayString))")
+                        if case .month(let ym) = timeScope, ym == YearMonth.current {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+
+                // 上月
+                let lastMonth = YearMonth.current.adding(months: -1)
+                Button {
+                    timeScope = .month(lastMonth)
+                } label: {
+                    HStack {
+                        Text("上月 (\(lastMonth.displayString))")
+                        if case .month(let ym) = timeScope, ym == lastMonth {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+
+                // 其他有专注记录的历史月份
+                if !otherHistoricalMonths.isEmpty {
+                    Divider()
+                    Text("历史月份").font(.caption)
+                    ForEach(otherHistoricalMonths) { ym in
+                        Button {
+                            timeScope = .month(ym)
+                        } label: {
+                            HStack {
+                                Text(ym.displayString)
+                                if case .month(let currentYm) = timeScope, currentYm == ym {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.brand)
+
+                    Text(scopeMenuLabel)
+                        .font(.system(size: 12, weight: .medium))
+
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                }
+            }
+            .menuStyle(.borderlessButton)
+        }
+    }
+
+    private var scopeMenuLabel: String {
+        switch timeScope {
+        case .allTime:
+            return "全部历史 (到今天)"
+        case .month(let ym):
+            if ym == YearMonth.current {
+                return "本月 (\(ym.displayString))"
+            } else if ym == YearMonth.current.adding(months: -1) {
+                return "上月 (\(ym.displayString))"
+            }
+            return ym.displayString
+        }
+    }
+
+    private var scopeSubtitleText: String {
+        let scoped = filterSessions(for: timeScope)
+        let totalScoped = scoped.reduce(0) { $0 + $1.focusedSeconds }
+        let count = scoped.count
+        let dur = totalScoped > 0 ? DurationText.readable(totalScoped) : "0 分钟"
+
+        switch timeScope {
+        case .allTime:
+            return "历史累计专注 \(dur) · 共 \(count) 轮"
+        case .month(let ym):
+            return "\(ym.displayString) 专注 \(dur) · 共 \(count) 轮"
         }
     }
 }
