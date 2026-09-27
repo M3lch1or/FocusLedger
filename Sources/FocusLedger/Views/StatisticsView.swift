@@ -121,7 +121,7 @@ struct StatisticsView: View {
     // MARK: - Header
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
                 Text("每日统计")
                     .font(.largeTitle.bold())
                 if isToday {
@@ -231,8 +231,9 @@ struct StatisticsView: View {
                 .controlSize(.large)
             }
         }
-        .frame(minHeight: 260)
-        .padding(.vertical, 20)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .frame(minHeight: 280)
+        .padding(.vertical, 24)
     }
 
     // MARK: - Area Share Section
