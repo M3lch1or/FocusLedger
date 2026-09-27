@@ -123,10 +123,12 @@ struct AreasView: View {
 
         var items: [AreaStatItem] = []
 
-        // 1. 包含所有当前现有领域（即便当前月份下暂无记录也完整展示）
+        // 仅收录在该时间范围内有实际投入时长的领域（避免 0 投入领域产生过多冗余空行）
+        // 1. 现有领域有记录者
         for area in model.areas {
             let sessions = groupedSessions[area.id] ?? []
             let seconds = sessions.reduce(0) { $0 + $1.focusedSeconds }
+            guard seconds > 0 else { continue }
             let count = sessions.count
             let share = totalScopedSeconds > 0 ? (seconds / totalScopedSeconds) : 0.0
 
@@ -141,11 +143,11 @@ struct AreasView: View {
             ))
         }
 
-        // 2. 防范性保留：包含所有已删除但在当前时间范围内产生过专注记录的领域
+        // 2. 防范性保留：已删除但在该范围内有专注记录的领域
         for (areaID, sessions) in groupedSessions where activeAreasMap[areaID] == nil {
             guard let sample = sessions.first else { continue }
             let seconds = sessions.reduce(0) { $0 + $1.focusedSeconds }
-            guard seconds > 0 || !sessions.isEmpty else { continue }
+            guard seconds > 0 else { continue }
             let count = sessions.count
             let share = totalScopedSeconds > 0 ? (seconds / totalScopedSeconds) : 0.0
 
@@ -160,15 +162,12 @@ struct AreasView: View {
             ))
         }
 
-        // 排序规则：时长多者居前；若时长相同，现有领域优先，再按名称字母排
+        // 排序：投入时长高者居前
         return items.sorted {
             if $0.totalSeconds != $1.totalSeconds {
                 return $0.totalSeconds > $1.totalSeconds
             }
-            if $0.isCurrentArea != $1.isCurrentArea {
-                return $0.isCurrentArea && !$1.isCurrentArea
-            }
-            return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            return $0.count > $1.count
         }
     }
 
@@ -197,15 +196,18 @@ struct AreasView: View {
     // MARK: - Body
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 24) {
                 // MARK: 1. 主板块：现有领域与新建
                 currentAreasSection
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                // MARK: 2. 次级板块：投入数据分析（带时间范围选择与防范性保留）
+                // MARK: 2. 次级板块：投入时间预览（轻量精简，靠右对齐）
                 statisticsSection
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 24)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("领域")
         .alert(
@@ -233,7 +235,7 @@ struct AreasView: View {
                 let seconds = model.sessions.filter { $0.areaID == area.id }.reduce(0) { $0 + $1.focusedSeconds }
                 let durText = seconds > 0 ? DurationText.readable(seconds) : "0 分钟"
                 if count > 0 {
-                    Text("确定要删除领域“\(area.name)”吗？\n\n【防范性保留说明】\n删除仅将其从未来的计时选择列表中移除。您过去在该领域投入的全部专注时间（共 \(count) 次，累计 \(durText)）将永久完整保留，并在下方的「投入数据概览」与「每日统计」中继续永久记录与展示。")
+                    Text("确定要删除领域“\(area.name)”吗？\n\n【防范性保留说明】\n删除仅将其从未来的计时选择列表中移除。您过去在该领域投入的全部专注时间（共 \(count) 次，累计 \(durText)）将永久完整保留，并在下方的「投入时间预览」与「每日统计」中继续永久记录与展示。")
                 } else {
                     Text("确定要删除领域“\(area.name)”吗？该领域尚未产生专注记录，删除后将直接移除。")
                 }
@@ -243,10 +245,10 @@ struct AreasView: View {
 
     // MARK: - Section 1: 现有领域 (主板块)
     private var currentAreasSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("现有领域")
-                    .font(.system(.title2, design: .rounded, weight: .bold))
+                    .font(.system(.title3, design: .rounded, weight: .bold))
 
                 Text("共 \(model.areas.count) 个")
                     .font(.subheadline)
@@ -262,11 +264,11 @@ struct AreasView: View {
                     systemImage: "square.grid.2x2",
                     description: Text("在下方输入名称并选择颜色，创建第一个领域。")
                 )
-                .frame(maxWidth: .infinity, minHeight: 140)
-                .padding(.vertical, 12)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .frame(maxWidth: .infinity, minHeight: 120)
+                .padding(.vertical, 8)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
                 }
             } else {
@@ -280,26 +282,26 @@ struct AreasView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
                 }
             }
 
-            // 新建领域输入区（原有经典样式升级）
+            // 新建领域输入区（原有经典样式）
             newAreaInputCard
         }
     }
 
     private var newAreaInputCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("新建领域")
                 .font(.headline)
 
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 TextField("领域名称 (如：算法刷题、科研论文)", text: $newName)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(addArea)
@@ -338,10 +340,10 @@ struct AreasView: View {
                 }
             }
         }
-        .padding(16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
         }
     }
@@ -353,13 +355,13 @@ struct AreasView: View {
         newName = ""
     }
 
-    // MARK: - Section 2: 投入数据分析 (次级板块，精简展示 + 时间范围选择)
+    // MARK: - Section 2: 投入时间预览 (轻量、紧凑、下拉框严格靠右)
     private var statisticsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // 标题与时间范围选择控制器
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("投入数据概览")
+        VStack(alignment: .leading, spacing: 10) {
+            // 头部：左侧标题与副标题，右侧下拉框严格靠右对齐
+            HStack(alignment: .center) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("投入时间预览")
                         .font(.system(.title3, design: .rounded, weight: .bold))
 
                     Text(scopeSubtitleText)
@@ -367,152 +369,125 @@ struct AreasView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Spacer()
+                Spacer(minLength: 16)
 
-                // 时间选择控件（默认全部历史，可切换至具体月份）
+                // 时间选择控制器（严格靠右）
                 scopeControlView
             }
+            .frame(maxWidth: .infinity)
 
-            if model.sessions.isEmpty {
+            // 精简投入分布（仅展示有记录的领域，避免空行占据空间）
+            let statsList = areaStatsList
+            if statsList.isEmpty {
                 HStack(spacing: 8) {
-                    Image(systemName: "chart.bar.xaxis")
+                    Image(systemName: "clock")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("完成专注计时后，这里将自动展示各领域的时间与轮次统计。")
-                        .font(.subheadline)
+                    Text("该时间范围内暂无专注记录")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(16)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 14)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
                 }
             } else {
-                // 精简统计表格
                 VStack(spacing: 0) {
-                    // 表头
-                    HStack(spacing: 12) {
-                        Text("领域")
-                            .frame(minWidth: 140, alignment: .leading)
-                        Text("累计专注")
-                            .frame(width: 110, alignment: .leading)
-                        Text("轮次")
-                            .frame(width: 60, alignment: .leading)
-                        Text("占比")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Color.primary.opacity(0.02))
+                    ForEach(Array(statsList.enumerated()), id: \.element.id) { index, stats in
+                        HStack(spacing: 12) {
+                            // 领域名称与颜色
+                            HStack(spacing: 7) {
+                                Circle()
+                                    .fill(Color(hex: stats.colorHex))
+                                    .frame(width: 8, height: 8)
 
-                    Divider()
+                                Text(stats.name)
+                                    .font(.system(.subheadline, design: .rounded, weight: .medium))
+                                    .lineLimit(1)
 
-                    // 数据行
-                    let statsList = areaStatsList
-                    if statsList.isEmpty || statsList.allSatisfy({ $0.totalSeconds == 0 }) {
-                        HStack {
-                            Spacer()
-                            Text("该时间范围内暂无专注记录")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .padding(.vertical, 16)
-                            Spacer()
-                        }
-                    } else {
-                        ForEach(Array(statsList.enumerated()), id: \.element.id) { index, stats in
-                            HStack(spacing: 12) {
-                                // 领域名称与颜色
-                                HStack(spacing: 8) {
-                                    Circle()
-                                        .fill(Color(hex: stats.colorHex))
-                                        .frame(width: 10, height: 10)
-
-                                    Text(stats.name)
-                                        .font(.system(.subheadline, design: .rounded, weight: .medium))
-                                        .lineLimit(1)
-
-                                    if !stats.isCurrentArea {
-                                        Text("历史保留")
-                                            .font(.system(size: 9, weight: .medium))
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(.secondary.opacity(0.12), in: Capsule())
-                                            .foregroundStyle(.secondary)
-                                            .help("该领域已被删除，但以往的专注记录已被永久安全保留")
-                                    }
-                                }
-                                .frame(minWidth: 140, alignment: .leading)
-
-                                // 累计专注时长
-                                Text(stats.totalSeconds > 0 ? DurationText.readable(stats.totalSeconds) : "0 分钟")
-                                    .font(.system(.subheadline, design: .rounded))
-                                    .frame(width: 110, alignment: .leading)
-
-                                // 轮次
-                                Text("\(stats.count) 次")
-                                    .font(.system(.subheadline, design: .rounded))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 60, alignment: .leading)
-
-                                // 占比进度条
-                                HStack(spacing: 8) {
-                                    GeometryReader { geo in
-                                        ZStack(alignment: .leading) {
-                                            Capsule()
-                                                .fill(Color.primary.opacity(0.06))
-                                            Capsule()
-                                                .fill(Color(hex: stats.colorHex))
-                                                .frame(width: max(0, min(geo.size.width, geo.size.width * CGFloat(stats.share))))
-                                        }
-                                    }
-                                    .frame(height: 6)
-
-                                    Text(String(format: "%.1f%%", stats.share * 100))
-                                        .font(.system(.caption, design: .monospaced))
+                                if !stats.isCurrentArea {
+                                    Text("历史保留")
+                                        .font(.system(size: 9, weight: .medium))
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 1)
+                                        .background(.secondary.opacity(0.12), in: Capsule())
                                         .foregroundStyle(.secondary)
-                                        .frame(width: 44, alignment: .trailing)
+                                        .help("该领域已被删除，但以往的专注记录已被永久安全保留")
                                 }
-                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 10)
+                            .frame(width: 130, alignment: .leading)
 
-                            if index < statsList.count - 1 {
-                                Divider()
-                                    .padding(.leading, 16)
+                            // 占比进度条 + 百分比
+                            HStack(spacing: 8) {
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule()
+                                            .fill(Color.primary.opacity(0.06))
+                                        Capsule()
+                                            .fill(Color(hex: stats.colorHex))
+                                            .frame(width: max(0, min(geo.size.width, geo.size.width * CGFloat(stats.share))))
+                                    }
+                                }
+                                .frame(height: 5)
+
+                                Text(String(format: "%.1f%%", stats.share * 100))
+                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 42, alignment: .trailing)
                             }
+
+                            // 累计专注时长与轮次
+                            HStack(spacing: 5) {
+                                Text(DurationText.readable(stats.totalSeconds))
+                                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+
+                                Text("·")
+                                    .foregroundStyle(.tertiary)
+
+                                Text("\(stats.count) 次")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(minWidth: 120, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+
+                        if index < statsList.count - 1 {
+                            Divider()
+                                .padding(.leading, 14)
                         }
                     }
                 }
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
                 }
             }
         }
     }
 
-    // MARK: - Scope Controls
+    // MARK: - Scope Controls (靠右对齐紧凑控制组)
     private var scopeControlView: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             // 当选中具体月份时，显示快捷上个月/下个月步进箭头
             if case .month(let ym) = timeScope {
                 Button {
                     timeScope = .month(ym.adding(months: -1))
                 } label: {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 10, weight: .bold))
-                        .frame(width: 22, height: 22)
+                        .font(.system(size: 9, weight: .bold))
+                        .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
                 }
                 .help("上一个月")
@@ -524,22 +499,22 @@ struct AreasView: View {
                     }
                 } label: {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .bold))
-                        .frame(width: 22, height: 22)
+                        .font(.system(size: 9, weight: .bold))
+                        .frame(width: 20, height: 20)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(ym >= YearMonth.current)
                 .opacity(ym >= YearMonth.current ? 0.35 : 1.0)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
                 }
                 .help("下一个月")
             }
 
-            // 范围选择菜单
+            // 范围选择下拉框
             Menu {
                 // 全部历史（默认项）
                 Button {
@@ -598,7 +573,7 @@ struct AreasView: View {
                     }
                 }
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: "calendar")
                         .font(.system(size: 11))
                         .foregroundStyle(Color.brand)
@@ -607,11 +582,11 @@ struct AreasView: View {
                         .font(.system(size: 12, weight: .medium))
 
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(.secondary)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -644,7 +619,7 @@ struct AreasView: View {
 
         switch timeScope {
         case .allTime:
-            return "历史累计专注 \(dur) · 共 \(count) 轮"
+            return "累计专注 \(dur) · 共 \(count) 轮"
         case .month(let ym):
             return "\(ym.displayString) 专注 \(dur) · 共 \(count) 轮"
         }
@@ -728,7 +703,7 @@ private struct AreaRow: View {
             .foregroundStyle(.secondary)
             .help("删除领域；已有历史记录不会被删除")
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, 8)
     }
 
     private func save() {
