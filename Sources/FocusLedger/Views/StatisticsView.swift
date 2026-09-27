@@ -375,21 +375,17 @@ struct StatisticsView: View {
                 .chartXScale(domain: model.ledgerInterval(for: model.statisticsDate).start...model.ledgerInterval(for: model.statisticsDate).end)
                 .frame(height: 230)
 
-                // Category chips
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 120), spacing: 8)],
-                    alignment: .leading,
-                    spacing: 8
-                ) {
+                // Category chips (tightly packed to the left)
+                FlowLayout(spacing: 8) {
                     ForEach(stats.summaries) { summary in
                         HStack(spacing: 6) {
                             Circle().fill(Color(hex: summary.colorHex)).frame(width: 7, height: 7)
                             Text(summary.name).lineLimit(1)
                         }
                         .font(.caption)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color(hex: summary.colorHex).opacity(0.1), in: Capsule())
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4.5)
+                        .background(Color(hex: summary.colorHex).opacity(0.12), in: Capsule())
                     }
                 }
             }
@@ -645,5 +641,47 @@ private struct DayBoundaryMenu: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .help("日分界起算时间：跨过凌晨的专注按此分界归入前一天")
+    }
+}
+
+/// A horizontal wrapping layout that tightly packs its subviews from left to right.
+private struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX + size.width > width && currentX > 0 {
+                currentX = 0
+                currentY += lineHeight + spacing
+                lineHeight = 0
+            }
+            lineHeight = max(lineHeight, size.height)
+            currentX += size.width + spacing
+        }
+        return CGSize(width: width, height: currentY + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var currentX = bounds.minX
+        var currentY = bounds.minY
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX + size.width > bounds.maxX && currentX > bounds.minX {
+                currentX = bounds.minX
+                currentY += lineHeight + spacing
+                lineHeight = 0
+            }
+            subview.place(at: CGPoint(x: currentX, y: currentY), proposal: ProposedViewSize(size))
+            lineHeight = max(lineHeight, size.height)
+            currentX += size.width + spacing
+        }
     }
 }
