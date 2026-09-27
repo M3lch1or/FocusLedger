@@ -14,4 +14,16 @@ extension Color {
             blue: Double(value & 0xFF) / 255
         )
     }
+
+    #if canImport(AppKit)
+    var hexString: String {
+        guard let srgb = NSColor(self).usingColorSpace(.sRGB) else {
+            return "#0A84FF"
+        }
+        let r = Int(round(max(0, min(1, srgb.redComponent)) * 255))
+        let g = Int(round(max(0, min(1, srgb.greenComponent)) * 255))
+        let b = Int(round(max(0, min(1, srgb.blueComponent)) * 255))
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+    #endif
 }
