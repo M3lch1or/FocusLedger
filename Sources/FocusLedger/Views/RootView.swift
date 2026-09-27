@@ -26,6 +26,9 @@ struct RootView: View {
                 .tag(AppModel.Page.areas)
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200)
+            .safeAreaInset(edge: .bottom) {
+                SidebarFooterThemeView()
+            }
         } detail: {
             Group {
                 switch model.selectedPage {
@@ -38,6 +41,11 @@ struct RootView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                ThemeToolbarMenu()
+            }
         }
         .alert("出现问题", isPresented: Binding(
             get: { model.errorMessage != nil },

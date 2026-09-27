@@ -17,6 +17,14 @@ final class AppModel: ObservableObject {
     @Published var statisticsDate = Date()
     @Published var errorMessage: String?
 
+    private static let themeStorageKey = "focusledger.appearance.theme"
+    @Published var theme: AppTheme {
+        didSet {
+            UserDefaults.standard.set(theme.rawValue, forKey: Self.themeStorageKey)
+            applyTheme()
+        }
+    }
+
     /// Owns the per-second countdown time; only countdown displays observe it.
     let clock = Clock()
 
@@ -25,6 +33,9 @@ final class AppModel: ObservableObject {
 
     init(store: any AppDataStoring = JSONAppDataStore()) {
         self.store = store
+        let savedThemeRaw = UserDefaults.standard.string(forKey: Self.themeStorageKey)
+        self.theme = savedThemeRaw.flatMap(AppTheme.init(rawValue:)) ?? .system
+
         do {
             data = try store.load()
         } catch {
@@ -44,6 +55,11 @@ final class AppModel: ObservableObject {
         }
         clock.onTick = { [weak self] in self?.recoverExpiredTimerIfNeeded() }
         clock.start()
+        applyTheme()
+    }
+
+    func applyTheme() {
+        NSApp?.appearance = theme.nsAppearance
     }
 
     var areas: [FocusArea] { data.areas }

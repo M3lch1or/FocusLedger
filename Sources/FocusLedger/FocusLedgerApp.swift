@@ -10,8 +10,10 @@ struct FocusLedgerApp: App {
             RootView()
                 .environmentObject(model)
                 .tint(Color.brand)
+                .preferredColorScheme(model.theme.colorScheme)
                 .frame(minWidth: 780, minHeight: 520)
                 .onAppear {
+                    model.applyTheme()
                     appDelegate.configureStatusItem(with: model)
                 }
         }
