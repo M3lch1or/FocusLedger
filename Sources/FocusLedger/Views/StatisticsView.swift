@@ -73,22 +73,6 @@ struct StatisticsView: View {
         return Calendar.current.isDate(model.statisticsDate, inSameDayAs: todayLedger)
     }
 
-    private func goToPreviousDay() {
-        withAnimation(.snappy(duration: 0.2)) {
-            if let prev = Calendar.current.date(byAdding: .day, value: -1, to: model.statisticsDate) {
-                model.statisticsDate = prev
-            }
-        }
-    }
-
-    private func goToNextDay() {
-        withAnimation(.snappy(duration: 0.2)) {
-            if let next = Calendar.current.date(byAdding: .day, value: 1, to: model.statisticsDate) {
-                model.statisticsDate = next
-            }
-        }
-    }
-
     private func goToToday() {
         withAnimation(.snappy(duration: 0.2)) {
             model.statisticsDate = FocusStatistics.ledgerDay(of: Date(), dayStartHour: model.dayStartHour)
@@ -136,7 +120,7 @@ struct StatisticsView: View {
 
     // MARK: - Header
     private var headerSection: some View {
-        HStack(alignment: .center) {
+        HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text("每日统计")
@@ -157,50 +141,25 @@ struct StatisticsView: View {
 
             Spacer()
 
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                if !isToday {
+                    Button("回到今天", action: goToToday)
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
+
+                DatePicker(
+                    "日期",
+                    selection: $model.statisticsDate,
+                    displayedComponents: .date
+                )
+                .labelsHidden()
+                .datePickerStyle(.compact)
+
                 DayBoundaryMenu()
-                dateNavigator
             }
         }
-    }
-
-    private var dateNavigator: some View {
-        HStack(spacing: 5) {
-            Button(action: goToPreviousDay) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("上一天")
-
-            DatePicker(
-                "日期",
-                selection: $model.statisticsDate,
-                displayedComponents: .date
-            )
-            .labelsHidden()
-            .datePickerStyle(.compact)
-
-            Button(action: goToNextDay) {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("下一天")
-
-            if !isToday {
-                Button("回到今天", action: goToToday)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            }
-        }
-        .padding(4)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
     }
 
     // MARK: - Metric Cards Deck
@@ -678,6 +637,7 @@ private struct DayBoundaryMenu: View {
             .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
         }
         .menuStyle(.borderlessButton)
+        .fixedSize()
         .help("日分界起算时间：跨过凌晨的专注按此分界归入前一天")
     }
 }
