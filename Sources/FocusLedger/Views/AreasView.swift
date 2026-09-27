@@ -199,15 +199,12 @@ struct AreasView: View {
             VStack(alignment: .leading, spacing: 24) {
                 // MARK: 1. 主板块：现有领域与新建
                 currentAreasSection
-                    .frame(maxWidth: .infinity, alignment: .leading)
 
                 // MARK: 2. 次级板块：投入时间预览（轻量精简，靠右对齐）
                 statisticsSection
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 20)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .navigationTitle("领域")
         .alert(
@@ -359,19 +356,22 @@ struct AreasView: View {
     private var statisticsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             // 头部：左侧标题与副标题，右侧下拉框严格靠右对齐
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("投入时间预览")
-                    .font(.system(.title3, design: .rounded, weight: .bold))
+            HStack(alignment: .center) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("投入时间预览")
+                        .font(.system(.title3, design: .rounded, weight: .bold))
 
-                Text(scopeSubtitleText)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .trailing) {
-                // 时间选择控制器（严格靠右）
+                    Text(scopeSubtitleText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                // 时间选择控制器（严格靠右，固定内容尺寸防止拉伸重叠）
                 scopeControlView
+                    .fixedSize()
             }
 
             // 精简投入分布（仅展示有记录的领域，避免空行占据空间）
@@ -592,7 +592,9 @@ struct AreasView: View {
                 }
             }
             .menuStyle(.borderlessButton)
+            .fixedSize()
         }
+        .fixedSize()
     }
 
     private var scopeMenuLabel: String {
