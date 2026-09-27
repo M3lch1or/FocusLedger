@@ -621,27 +621,25 @@ private struct DayBoundaryMenu: View {
 
     var body: some View {
         Menu {
-            ForEach(0..<24, id: \.self) { hour in
-                Button {
-                    model.dayStartHour = hour
-                } label: {
-                    if model.dayStartHour == hour {
-                        Label(String(format: "%02d:00 起算", hour), systemImage: "checkmark")
-                    } else {
-                        Text(String(format: "%02d:00 起算", hour))
-                    }
+            Picker("", selection: $model.dayStartHour) {
+                ForEach(0..<24, id: \.self) { hour in
+                    Text(String(format: "%02d:00", hour))
+                        .tag(hour)
                 }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: 11))
                 Text(String(format: "%02d:00 起算", model.dayStartHour))
                     .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
             }
             .padding(.horizontal, 9)
-            .padding(.vertical, 6)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.vertical, 4.5)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
