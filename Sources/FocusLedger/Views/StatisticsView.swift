@@ -149,13 +149,7 @@ struct StatisticsView: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.9)))
                     }
 
-                    DatePicker(
-                        "日期",
-                        selection: $model.statisticsDate,
-                        displayedComponents: .date
-                    )
-                    .labelsHidden()
-                    .datePickerStyle(.compact)
+                    DayStepperDatePicker(date: $model.statisticsDate)
 
                     DayBoundaryMenu()
                 }
@@ -641,6 +635,99 @@ private struct DayBoundaryMenu: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .help("日分界起算时间：跨过凌晨的专注按此分界归入前一天")
+    }
+}
+
+/// A clean macOS-styled date selector with 2-digit zero-padded month/day display (YYYY/MM/DD),
+/// day-by-day stepper buttons (▲/▼), and a full graphical calendar popover.
+private struct DayStepperDatePicker: View {
+    @Binding var date: Date
+    @State private var isCalendarPresented = false
+
+    private static let formatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "yyyy/MM/dd"
+        return f
+    }()
+
+    var body: some View {
+        HStack(spacing: 0) {
+            // Clickable date button that opens the calendar popover
+            Button {
+                isCalendarPresented.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(Self.formatter.string(from: date))
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $isCalendarPresented, arrowEdge: .bottom) {
+                DatePicker(
+                    "选择日期",
+                    selection: $date,
+                    displayedComponents: .date
+                )
+                .datePickerStyle(.graphical)
+                .labelsHidden()
+                .padding(12)
+                .onChange(of: date) { _, _ in
+                    isCalendarPresented = false
+                }
+            }
+
+            Divider()
+                .frame(height: 14)
+
+            // Stepper buttons for Day (+1 / -1 day)
+            VStack(spacing: 0) {
+                Button {
+                    stepDay(by: 1)
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 7, weight: .bold))
+                        .frame(width: 16, height: 11)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("后一天")
+
+                Button {
+                    stepDay(by: -1)
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 7, weight: .bold))
+                        .frame(width: 16, height: 11)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("前一天")
+            }
+            .padding(.trailing, 2)
+            .foregroundStyle(.secondary)
+        }
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+        .fixedSize()
+    }
+
+    private func stepDay(by value: Int) {
+        withAnimation(.snappy(duration: 0.2)) {
+            if let next = Calendar.current.date(byAdding: .day, value: value, to: date) {
+                date = next
+            }
+        }
     }
 }
 
