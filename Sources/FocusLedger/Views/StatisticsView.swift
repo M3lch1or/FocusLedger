@@ -120,44 +120,45 @@ struct StatisticsView: View {
 
     // MARK: - Header
     private var headerSection: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text("每日统计")
-                        .font(.largeTitle.bold())
-                    if isToday {
-                        Text("今日")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.brand)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.brand.opacity(0.12), in: Capsule())
-                    }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("每日统计")
+                    .font(.largeTitle.bold())
+                if isToday {
+                    Text("今日")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.brand)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.brand.opacity(0.12), in: Capsule())
                 }
+            }
+
+            HStack(alignment: .center) {
                 Text("统计区间：\(dayRangeText)")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
-            }
 
-            Spacer()
+                Spacer()
 
-            HStack(spacing: 8) {
-                if !isToday {
-                    Button("回到今天", action: goToToday)
-                        .buttonStyle(.bordered)
-                        .controlSize(.regular)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                HStack(spacing: 8) {
+                    if !isToday {
+                        Button("回到今天", action: goToToday)
+                            .buttonStyle(.bordered)
+                            .controlSize(.regular)
+                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    }
+
+                    DatePicker(
+                        "日期",
+                        selection: $model.statisticsDate,
+                        displayedComponents: .date
+                    )
+                    .labelsHidden()
+                    .datePickerStyle(.compact)
+
+                    DayBoundaryMenu()
                 }
-
-                DatePicker(
-                    "日期",
-                    selection: $model.statisticsDate,
-                    displayedComponents: .date
-                )
-                .labelsHidden()
-                .datePickerStyle(.compact)
-
-                DayBoundaryMenu()
             }
         }
     }
@@ -620,9 +621,15 @@ private struct DayBoundaryMenu: View {
 
     var body: some View {
         Menu {
-            Picker("统计日分界起算点", selection: $model.dayStartHour) {
-                ForEach(0..<24, id: \.self) { hour in
-                    Text(String(format: "%02d:00 起算", hour)).tag(hour)
+            ForEach(0..<24, id: \.self) { hour in
+                Button {
+                    model.dayStartHour = hour
+                } label: {
+                    if model.dayStartHour == hour {
+                        Label(String(format: "%02d:00 起算", hour), systemImage: "checkmark")
+                    } else {
+                        Text(String(format: "%02d:00 起算", hour))
+                    }
                 }
             }
         } label: {
