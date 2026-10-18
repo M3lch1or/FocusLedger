@@ -42,6 +42,10 @@ struct RootView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .sheet(isPresented: $model.isShowingManualEntry) {
+            ManualSessionSheet(initialDate: model.statisticsDate)
+                .environmentObject(model)
+        }
         .alert("出现问题", isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }

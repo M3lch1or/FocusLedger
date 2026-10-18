@@ -18,5 +18,13 @@ struct FocusLedgerApp: App {
                 }
         }
         .defaultSize(width: 940, height: 640)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("补录专注记录...") {
+                    model.isShowingManualEntry = true
+                }
+                .keyboardShortcut("n", modifiers: .command)
+            }
+        }
     }
 }

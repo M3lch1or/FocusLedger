@@ -70,24 +70,106 @@ struct TimerPageView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
+                    .disabled(!canStartFocus)
                     .keyboardShortcut(.return, modifiers: .command)
 
-                    Text("快捷键：⌘ + Return · 开始后窗口将自动隐藏")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                    if !canStartFocus {
+                        if let areaID = model.selectedAreaID, let area = model.areas.first(where: { $0.id == areaID }) {
+                            if area.projects.filter({ !$0.isArchived }).isEmpty {
+                                Text("提示：请先在“\(area.name)”下添加一个阶段性子项目（如：实验 A、刷题）")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            } else {
+                                Text("提示：请选择该领域下的一个阶段性子项目后再开始")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                            }
+                        } else {
+                            Text("提示：请先选择一个大类领域")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                    } else {
+                        Text("快捷键：⌘ + Return · 开始后窗口将自动隐藏")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
                 }
             }
         }
     }
 
+    private var canStartFocus: Bool {
+        guard let areaID = model.selectedAreaID,
+              let area = model.areas.first(where: { $0.id == areaID }),
+              let projectID = model.selectedProjectID,
+              area.projects.contains(where: { $0.id == projectID && !$0.isArchived }) else {
+            return false
+        }
+        return true
+    }
+
     // MARK: - Active Focus Phase
     private var activeFocusContent: some View {
         VStack(spacing: 26) {
-            PageHeading(
-                icon: "brain.head.profile",
-                title: model.activeRun?.areaName ?? "专注中",
-                subtitle: model.phase == .focusPaused ? "专注已暂停，点击继续回到心流" : "保持专注，完成眼前这一件事"
-            )
+            VStack(spacing: 10) {
+                Image(systemName: "brain.head.profile")
+                    .font(.system(size: 38))
+                    .foregroundStyle(Color.accentColor)
+
+                Menu {
+                    Section("切换专注领域与子项目") {
+                        ForEach(model.areas) { area in
+                            let activeProjects = area.projects.filter { !$0.isArchived }
+                            if !activeProjects.isEmpty {
+                                Section(area.name) {
+                                    ForEach(activeProjects) { project in
+                                        Button {
+                                            withAnimation(.snappy(duration: 0.2)) {
+                                                model.updateActiveRun(area: area, project: project)
+                                            }
+                                        } label: {
+                                            let isCurrent = (area.id == model.activeRun?.areaID && project.id == model.activeRun?.projectID)
+                                            if isCurrent {
+                                                Label("\(area.name) · \(project.name)", systemImage: "checkmark")
+                                            } else {
+                                                Text("\(area.name) · \(project.name)")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        let areaName = model.activeRun?.areaName ?? "专注中"
+                        let projectName = model.activeRun?.projectName
+                        if let projectName, !projectName.isEmpty {
+                            Text("\(areaName) · \(projectName)")
+                                .font(.largeTitle.bold())
+                                .foregroundStyle(.primary)
+                        } else {
+                            Text(areaName)
+                                .font(.largeTitle.bold())
+                                .foregroundStyle(.primary)
+                        }
+
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("点击更换当前专注领域或子项目")
+
+                Text(model.phase == .focusPaused ? "专注已暂停，点击继续回到心流" : "保持专注，完成眼前这一件事")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
 
             ProgressRingCard(clock: model.clock, mode: .focus)
 
@@ -114,12 +196,62 @@ struct TimerPageView: View {
     // MARK: - Focus Decision Phase
     private var focusDecisionContent: some View {
         VStack(spacing: 26) {
+            let areaName = model.activeRun?.areaName ?? "本轮"
+            let projectName = model.activeRun?.projectName ?? ""
+            let fullTitle = projectName.isEmpty ? areaName : "\(areaName)（\(projectName)）"
             PageHeading(
                 icon: "checkmark.circle.fill",
                 title: "专注时间已到",
-                subtitle: "\(model.activeRun?.areaName ?? "本轮")已专注 \(DurationText.readable(model.currentFocusedSeconds))，稍作调整让大脑恢复精力。",
+                subtitle: "\(fullTitle)已专注 \(DurationText.readable(model.currentFocusedSeconds))，稍作调整让大脑恢复精力。",
                 pulsesIcon: true
             )
+
+            Menu {
+                Section("更改本轮记录归属") {
+                    ForEach(model.areas) { area in
+                        let activeProjects = area.projects.filter { !$0.isArchived }
+                        if !activeProjects.isEmpty {
+                            Section(area.name) {
+                                ForEach(activeProjects) { project in
+                                    Button {
+                                        withAnimation(.snappy(duration: 0.2)) {
+                                            model.updateActiveRun(area: area, project: project)
+                                        }
+                                    } label: {
+                                        let isCurrent = (area.id == model.activeRun?.areaID && project.id == model.activeRun?.projectID)
+                                        if isCurrent {
+                                            Label("\(area.name) · \(project.name)", systemImage: "checkmark")
+                                        } else {
+                                            Text("\(area.name) · \(project.name)")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color(hex: model.activeRun?.areaColorHex ?? "#0A84FF"))
+                        .frame(width: 8, height: 8)
+                    let currentArea = model.activeRun?.areaName ?? ""
+                    let currentProject = model.activeRun?.projectName ?? ""
+                    let title = currentProject.isEmpty ? currentArea : "\(currentArea) · \(currentProject)"
+                    Text("当前记录：\(title)")
+                        .font(.subheadline.weight(.medium))
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.primary.opacity(0.06), in: Capsule())
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("若选错领域或子项目，可在此更正")
 
             HStack(spacing: 14) {
                 Button("开始休息 (\(model.restMinutes) 分钟)", systemImage: "cup.and.saucer.fill") {
@@ -203,6 +335,7 @@ struct TimerPageView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .disabled(!canStartFocus)
             }
 
             Button("稍后再开始") { model.finishRest() }
@@ -217,12 +350,18 @@ struct TimerPageView: View {
 // MARK: - Configuration Card with Visual Area Chips & Presets
 private struct TimerConfigurationCard: View {
     @EnvironmentObject private var model: AppModel
+    @State private var isAddingProject = false
+    @State private var newProjectName = ""
+
+    private var selectedArea: FocusArea? {
+        model.areas.first(where: { $0.id == model.selectedAreaID })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            // Area Selector
+            // 1. 大类领域
             VStack(alignment: .leading, spacing: 10) {
-                ConfigurationLabel(title: "专注领域", systemImage: "tag")
+                ConfigurationLabel(title: "大类领域", systemImage: "folder")
 
                 FlowLayout(spacing: 8) {
                     ForEach(model.areas) { area in
@@ -261,6 +400,98 @@ private struct TimerConfigurationCard: View {
                 }
             }
 
+            // 2. 阶段性子项目
+            if let area = selectedArea {
+                Divider()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        ConfigurationLabel(title: "阶段性子项目", systemImage: "target")
+                        Spacer()
+                        if !isAddingProject {
+                            Button {
+                                isAddingProject = true
+                            } label: {
+                                Label("新建子项目", systemImage: "plus")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Color.accentColor)
+                        }
+                    }
+
+                    let activeProjects = area.projects.filter { !$0.isArchived }
+                    if activeProjects.isEmpty && !isAddingProject {
+                        HStack(spacing: 8) {
+                            Image(systemName: "info.circle")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text("“\(area.name)”下暂无阶段性子项目，请点击右上角添加（如：做实验、刷题）")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    } else {
+                        FlowLayout(spacing: 8) {
+                            ForEach(activeProjects) { project in
+                                let isSelected = model.selectedProjectID == project.id
+                                Button {
+                                    withAnimation(.snappy(duration: 0.18)) {
+                                        model.selectedProjectID = project.id
+                                    }
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Circle()
+                                            .fill(Color(hex: project.colorHex))
+                                            .frame(width: 8, height: 8)
+                                        Text(project.name)
+                                            .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        isSelected
+                                            ? Color(hex: project.colorHex).opacity(0.18)
+                                            : Color.primary.opacity(0.04),
+                                        in: RoundedRectangle(cornerRadius: 8)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .strokeBorder(
+                                                isSelected ? Color(hex: project.colorHex).opacity(0.6) : Color.clear,
+                                                lineWidth: 1
+                                            )
+                                    )
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+
+                    if isAddingProject {
+                        HStack(spacing: 8) {
+                            TextField("输入子项目名称 (如：做实验 A、刷面经)", text: $newProjectName)
+                                .textFieldStyle(.roundedBorder)
+                                .onSubmit(saveNewProject)
+
+                            Button("保存并选中", action: saveNewProject)
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(newProjectName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                            Button("取消") {
+                                newProjectName = ""
+                                isAddingProject = false
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        .padding(.top, 4)
+                    }
+                }
+            }
+
             Divider()
 
             // Focus Minutes with Presets
@@ -277,35 +508,19 @@ private struct TimerConfigurationCard: View {
                     )
                 }
 
-                HStack(spacing: 6) {
-                    ForEach([25, 45, 50, 60, 90], id: \.self) { mins in
-                        let isSelected = model.focusMinutes == mins
-                        Button {
-                            withAnimation(.snappy(duration: 0.18)) {
-                                model.focusMinutes = mins
-                            }
-                        } label: {
-                            Text("\(mins) 分钟")
-                                .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4.5)
-                                .background(
-                                    isSelected
-                                        ? Color.accentColor.opacity(0.16)
-                                        : Color.primary.opacity(0.04),
-                                    in: Capsule()
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(
-                                            isSelected ? Color.accentColor.opacity(0.5) : Color.clear,
-                                            lineWidth: 1
-                                        )
-                                    )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+                EditablePresetPills(
+                    selectedMinutes: Binding(
+                        get: { model.focusMinutes },
+                        set: { model.focusMinutes = $0 }
+                    ),
+                    presets: model.focusMinutePresets,
+                    accentColor: Color.accentColor,
+                    range: 1...240,
+                    onSelect: { model.focusMinutes = $0 },
+                    onAdd: { model.addFocusPreset($0) },
+                    onRemove: { model.removeFocusPreset($0) },
+                    onReset: { model.resetFocusPresets() }
+                )
             }
 
             Divider()
@@ -324,35 +539,19 @@ private struct TimerConfigurationCard: View {
                     )
                 }
 
-                HStack(spacing: 6) {
-                    ForEach([5, 10, 15, 20], id: \.self) { mins in
-                        let isSelected = model.restMinutes == mins
-                        Button {
-                            withAnimation(.snappy(duration: 0.18)) {
-                                model.restMinutes = mins
-                            }
-                        } label: {
-                            Text("\(mins) 分钟")
-                                .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4.5)
-                                .background(
-                                    isSelected
-                                        ? Color.green.opacity(0.18)
-                                        : Color.primary.opacity(0.04),
-                                    in: Capsule()
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .strokeBorder(
-                                            isSelected ? Color.green.opacity(0.5) : Color.clear,
-                                            lineWidth: 1
-                                        )
-                                    )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+                EditablePresetPills(
+                    selectedMinutes: Binding(
+                        get: { model.restMinutes },
+                        set: { model.restMinutes = $0 }
+                    ),
+                    presets: model.restMinutePresets,
+                    accentColor: Color.green,
+                    range: 1...120,
+                    onSelect: { model.restMinutes = $0 },
+                    onAdd: { model.addRestPreset($0) },
+                    onRemove: { model.removeRestPreset($0) },
+                    onReset: { model.resetRestPresets() }
+                )
             }
         }
         .padding(22)
@@ -362,6 +561,17 @@ private struct TimerConfigurationCard: View {
                 .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
         )
         .hoverLift()
+    }
+
+    private func saveNewProject() {
+        guard let area = selectedArea else { return }
+        let clean = newProjectName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if let proj = model.addProject(toAreaID: area.id, name: clean) {
+            model.selectedProjectID = proj.id
+        }
+        newProjectName = ""
+        isAddingProject = false
     }
 }
 
@@ -423,6 +633,180 @@ private struct DurationInput: View {
     }
 }
 
+// MARK: - Editable Preset Pills
+private struct EditablePresetPills: View {
+    @Binding var selectedMinutes: Int
+    let presets: [Int]
+    let accentColor: Color
+    let range: ClosedRange<Int>
+    let onSelect: (Int) -> Void
+    let onAdd: (Int) -> Void
+    let onRemove: (Int) -> Void
+    let onReset: () -> Void
+
+    @State private var isEditing = false
+    @State private var isShowingAddPopover = false
+    @State private var newMinutesInput: String = ""
+
+    var body: some View {
+        FlowLayout(spacing: 6) {
+            ForEach(presets, id: \.self) { mins in
+                let isSelected = selectedMinutes == mins
+                HStack(spacing: 4) {
+                    Button {
+                        if !isEditing {
+                            withAnimation(.snappy(duration: 0.18)) {
+                                onSelect(mins)
+                            }
+                        }
+                    } label: {
+                        Text("\(mins) 分钟")
+                            .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+                    }
+                    .buttonStyle(.plain)
+
+                    if isEditing {
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                onRemove(mins)
+                            }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("删除此预设")
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4.5)
+                .background(
+                    isSelected
+                        ? accentColor.opacity(0.16)
+                        : Color.primary.opacity(0.04),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            isSelected ? accentColor.opacity(0.5) : Color.clear,
+                            lineWidth: 1
+                        )
+                )
+                .contextMenu {
+                    Button("删除该预设 (\(mins) 分钟)", role: .destructive) {
+                        withAnimation { onRemove(mins) }
+                    }
+                    Divider()
+                    Button("恢复默认预设") {
+                        withAnimation { onReset() }
+                    }
+                }
+            }
+
+            // "+" 添加预设按钮
+            Button {
+                newMinutesInput = !presets.contains(selectedMinutes) ? "\(selectedMinutes)" : ""
+                isShowingAddPopover = true
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 9, weight: .bold))
+                    Text("预设")
+                        .font(.system(size: 11))
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4.5)
+                .background(Color.primary.opacity(0.04), in: Capsule())
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .popover(isPresented: $isShowingAddPopover, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("添加快捷预设")
+                        .font(.headline)
+
+                    HStack(spacing: 6) {
+                        TextField("分钟数", text: $newMinutesInput)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 70)
+                            .onSubmit(addCustomPreset)
+
+                        Text("分钟")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+
+                        Button("添加", action: addCustomPreset)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(Int(newMinutesInput) == nil || !range.contains(Int(newMinutesInput) ?? 0))
+                    }
+
+                    if !presets.contains(selectedMinutes) {
+                        Button {
+                            onAdd(selectedMinutes)
+                            isShowingAddPopover = false
+                        } label: {
+                            Label("将当前 \(selectedMinutes) 分钟存为预设", systemImage: "arrow.turn.down.right")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(accentColor)
+                    }
+
+                    Divider()
+
+                    HStack {
+                        Button("恢复默认", role: .destructive) {
+                            onReset()
+                            isShowingAddPopover = false
+                        }
+                        .font(.caption)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+
+                        Spacer()
+
+                        Button("取消") {
+                            isShowingAddPopover = false
+                        }
+                        .font(.caption)
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(12)
+                .frame(width: 220)
+            }
+
+            // "编辑" / "完成" 切换按钮
+            Button {
+                withAnimation(.snappy(duration: 0.2)) {
+                    isEditing.toggle()
+                }
+            } label: {
+                Text(isEditing ? "完成" : "编辑")
+                    .font(.system(size: 11))
+                    .foregroundStyle(isEditing ? accentColor : Color.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4.5)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func addCustomPreset() {
+        guard let value = Int(newMinutesInput.trimmingCharacters(in: .whitespacesAndNewlines)),
+              range.contains(value) else { return }
+        withAnimation {
+            onAdd(value)
+            onSelect(value)
+        }
+        newMinutesInput = ""
+        isShowingAddPopover = false
+    }
+}
+
 private struct PageHeading: View {
     let icon: String
     let title: String
@@ -459,7 +843,7 @@ private struct ProgressRingCard: View {
         if mode == .rest {
             return .green
         }
-        if let hex = model.activeRun?.areaColorHex {
+        if let hex = model.activeRun?.projectColorHex ?? model.activeRun?.areaColorHex {
             return Color(hex: hex)
         }
         return Color.brand

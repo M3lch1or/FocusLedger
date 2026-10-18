@@ -1,28 +1,6 @@
 import FocusLedgerCore
 import SwiftUI
 
-// MARK: - Area Palette
-enum AreaPalette {
-    static let colors: [String] = [
-        "#FF453A", // 烈焰红
-        "#FF9F0A", // 暖阳橙
-        "#FFB340", // 琥珀黄
-        "#FFD60A", // 明亮黄
-        "#30D158", // 活力绿
-        "#00C7BE", // 薄荷绿
-        "#30B0C7", // 碧海蓝
-        "#64D2FF", // 天空蓝
-        "#0A84FF", // 经典蓝
-        "#0C67EA", // 品牌蓝
-        "#5E5CE6", // 极光紫
-        "#BF5AF2", // 梦幻紫
-        "#FF375F", // 活力粉
-        "#FF6482", // 珊瑚粉
-        "#A2845E", // 摩卡棕
-        "#8E8E93", // 沉着灰
-    ]
-}
-
 // MARK: - YearMonth Helper
 struct YearMonth: Hashable, Comparable, Identifiable {
     var id: String { String(format: "%04d-%02d", year, month) }
@@ -70,17 +48,20 @@ struct AreasView: View {
     private struct PresetSuggestion {
         let title: String
         let colorHex: String
+        let defaultProjects: [String]
     }
 
     private let presetSuggestions: [PresetSuggestion] = [
-        PresetSuggestion(title: "💻 编程", colorHex: "#0A84FF"),
-        PresetSuggestion(title: "📚 阅读", colorHex: "#FFB340"),
-        PresetSuggestion(title: "🔬 科研", colorHex: "#BF5AF2"),
-        PresetSuggestion(title: "✍️ 写作", colorHex: "#FF9F0A"),
-        PresetSuggestion(title: "🎯 规划", colorHex: "#30B0C7"),
-        PresetSuggestion(title: "🎨 设计", colorHex: "#FF375F"),
-        PresetSuggestion(title: "🏃 运动", colorHex: "#30D158"),
+        PresetSuggestion(title: "🔬 科研", colorHex: "#BF5AF2", defaultProjects: ["做实验", "读论文", "写代码"]),
+        PresetSuggestion(title: "💼 求职工作", colorHex: "#0A84FF", defaultProjects: ["刷面经", "算法题", "项目实操", "面试准备"]),
+        PresetSuggestion(title: "📚 学习成长", colorHex: "#FFB340", defaultProjects: ["专业课程", "读书笔记", "知识复盘"]),
+        PresetSuggestion(title: "💻 编程开发", colorHex: "#30B0C7", defaultProjects: ["需求开发", "架构重构", "Bug排查"]),
+        PresetSuggestion(title: "✍️ 写作输出", colorHex: "#FF9F0A", defaultProjects: ["论文撰写", "技术博客", "总结整理"]),
+        PresetSuggestion(title: "🎨 设计创作", colorHex: "#FF375F", defaultProjects: ["原型设计", "界面绘制"]),
+        PresetSuggestion(title: "🏃 运动健身", colorHex: "#30D158", defaultProjects: ["有氧训练", "力量塑形"]),
     ]
+
+    @State private var pendingProjects: [String] = []
 
     // MARK: - Scoped Sessions & Stats
     private func filterSessions(for scope: StatisticsTimeScope) -> [FocusSession] {
@@ -103,6 +84,74 @@ struct AreasView: View {
         }
     }
 
+    @AppStorage("areasChartGranularity") private var areasGranularity: ChartGranularity = .overview
+
+    private struct ProjectStatItem: Identifiable {
+        var id: String { "\(projectID?.uuidString ?? "none")-\(name)" }
+        let projectID: UUID?
+        let name: String
+        let colorHex: String
+        let seconds: TimeInterval
+        let count: Int
+        let share: Double
+    }
+
+    private struct DetailedProjectStatItem: Identifiable {
+        var id: String { "\(areaID.uuidString)-\(projectID?.uuidString ?? "none")-\(projectName)" }
+        let areaID: UUID
+        let projectID: UUID?
+        let projectName: String
+        let areaName: String
+        let areaColorHex: String
+        let projectColorHex: String
+        let seconds: TimeInterval
+        let count: Int
+        let share: Double
+    }
+
+    private var projectStatsList: [DetailedProjectStatItem] {
+        let scoped = filterSessions(for: timeScope)
+        let totalScopedSeconds = scoped.reduce(0) { $0 + $1.focusedSeconds }
+
+        let grouped = Dictionary(grouping: scoped) { session -> String in
+            let pName = session.projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let pName, !pName.isEmpty {
+                return "\(session.areaID.uuidString)-\(pName)"
+            } else {
+                return "\(session.areaID.uuidString)-unassigned"
+            }
+        }
+
+        var items: [DetailedProjectStatItem] = []
+        for (_, sessions) in grouped {
+            guard let sample = sessions.first else { continue }
+            let seconds = sessions.reduce(0) { $0 + $1.focusedSeconds }
+            guard seconds > 0 else { continue }
+            let share = totalScopedSeconds > 0 ? (seconds / totalScopedSeconds) : 0.0
+            let pName = sample.projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let color = FocusStatistics.resolveProjectColor(session: sample, areas: model.areas) ?? sample.areaColorHex
+
+            items.append(DetailedProjectStatItem(
+                areaID: sample.areaID,
+                projectID: sample.projectID,
+                projectName: (pName?.isEmpty == false) ? pName! : "未细分",
+                areaName: sample.areaName,
+                areaColorHex: sample.areaColorHex,
+                projectColorHex: color,
+                seconds: seconds,
+                count: sessions.count,
+                share: share
+            ))
+        }
+
+        return items.sorted {
+            if $0.seconds != $1.seconds {
+                return $0.seconds > $1.seconds
+            }
+            return $0.count > $1.count
+        }
+    }
+
     private struct AreaStatItem: Identifiable {
         var id: String { "\(areaID.uuidString)-\(name)" }
         let areaID: UUID
@@ -112,6 +161,7 @@ struct AreasView: View {
         let totalSeconds: TimeInterval
         let count: Int
         let share: Double
+        let projectStats: [ProjectStatItem]
     }
 
     private var areaStatsList: [AreaStatItem] {
@@ -132,6 +182,21 @@ struct AreasView: View {
             let count = sessions.count
             let share = totalScopedSeconds > 0 ? (seconds / totalScopedSeconds) : 0.0
 
+            let groupedProjects = Dictionary(grouping: sessions) { $0.projectName ?? "未细分" }
+            let projectStats = groupedProjects.map { projName, pSessions in
+                let pSec = pSessions.reduce(0) { $0 + $1.focusedSeconds }
+                let pShare = seconds > 0 ? (pSec / seconds) : 0.0
+                let color = pSessions.first.flatMap { FocusStatistics.resolveProjectColor(session: $0, areas: model.areas) } ?? area.colorHex
+                return ProjectStatItem(
+                    projectID: pSessions.first?.projectID,
+                    name: projName,
+                    colorHex: color,
+                    seconds: pSec,
+                    count: pSessions.count,
+                    share: pShare
+                )
+            }.sorted { $0.seconds > $1.seconds }
+
             items.append(AreaStatItem(
                 areaID: area.id,
                 name: area.name,
@@ -139,7 +204,8 @@ struct AreasView: View {
                 isCurrentArea: true,
                 totalSeconds: seconds,
                 count: count,
-                share: share
+                share: share,
+                projectStats: projectStats
             ))
         }
 
@@ -151,6 +217,21 @@ struct AreasView: View {
             let count = sessions.count
             let share = totalScopedSeconds > 0 ? (seconds / totalScopedSeconds) : 0.0
 
+            let groupedProjects = Dictionary(grouping: sessions) { $0.projectName ?? "未细分" }
+            let projectStats = groupedProjects.map { projName, pSessions in
+                let pSec = pSessions.reduce(0) { $0 + $1.focusedSeconds }
+                let pShare = seconds > 0 ? (pSec / seconds) : 0.0
+                let color = pSessions.first.flatMap { FocusStatistics.resolveProjectColor(session: $0, areas: model.areas) } ?? sample.areaColorHex
+                return ProjectStatItem(
+                    projectID: pSessions.first?.projectID,
+                    name: projName,
+                    colorHex: color,
+                    seconds: pSec,
+                    count: pSessions.count,
+                    share: pShare
+                )
+            }.sorted { $0.seconds > $1.seconds }
+
             items.append(AreaStatItem(
                 areaID: areaID,
                 name: sample.areaName,
@@ -158,7 +239,8 @@ struct AreasView: View {
                 isCurrentArea: false,
                 totalSeconds: seconds,
                 count: count,
-                share: share
+                share: share,
+                projectStats: projectStats
             ))
         }
 
@@ -295,11 +377,11 @@ struct AreasView: View {
 
     private var newAreaInputCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("新建领域")
+            Text("新建大类领域")
                 .font(.headline)
 
             HStack(spacing: 10) {
-                TextField("领域名称 (如：算法刷题、科研论文)", text: $newName)
+                TextField("大类名称 (如：科研、求职工作、技能学习)", text: $newName)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(addArea)
 
@@ -311,19 +393,21 @@ struct AreasView: View {
             }
 
             // 快捷推荐
-            HStack(spacing: 6) {
+            HStack(alignment: .top, spacing: 6) {
                 Text("推荐：")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
+                    .padding(.top, 3)
 
                 FlowLayout(spacing: 6) {
                     ForEach(presetSuggestions, id: \.title) { item in
                         Button {
                             newName = item.title
                             selectedColor = item.colorHex
+                            pendingProjects = item.defaultProjects
                         } label: {
                             Text(item.title)
-                                .font(.caption2)
+                                .font(.caption2.weight(.medium))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
                                 .background(.ultraThinMaterial, in: Capsule())
@@ -335,6 +419,18 @@ struct AreasView: View {
                         .buttonStyle(.plain)
                     }
                 }
+            }
+
+            if !pendingProjects.isEmpty {
+                HStack(spacing: 6) {
+                    Text("将自动预设阶段性子项目：")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(pendingProjects.joined(separator: "、"))
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                }
+                .padding(.top, 2)
             }
         }
         .padding(14)
@@ -348,14 +444,15 @@ struct AreasView: View {
     private func addArea() {
         let clean = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return }
-        model.addArea(name: clean, colorHex: selectedColor)
+        model.addArea(name: clean, colorHex: selectedColor, initialProjects: pendingProjects)
         newName = ""
+        pendingProjects = []
     }
 
     // MARK: - Section 2: 投入时间预览 (轻量、紧凑、下拉框严格靠右)
     private var statisticsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // 头部：左侧标题与副标题，右侧下拉框严格靠右对齐
+            // 头部：左侧标题与副标题，右侧控制组（大类/子项维度 + 时间范围）
             HStack(alignment: .center) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("投入时间预览")
@@ -369,103 +466,221 @@ struct AreasView: View {
 
                 Spacer()
 
+                Picker("", selection: $areasGranularity.animation(.snappy(duration: 0.2))) {
+                    Text("大类总览").tag(ChartGranularity.overview)
+                    Text("子项细分").tag(ChartGranularity.detailed)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 150)
+
                 // 时间选择控制器（严格靠右，固定内容尺寸防止拉伸重叠）
                 scopeControlView
                     .fixedSize()
             }
 
-            // 精简投入分布（仅展示有记录的领域，避免空行占据空间）
-            let statsList = areaStatsList
-            if statsList.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "clock")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("该时间范围内暂无专注记录")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.vertical, 14)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-                }
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(statsList.enumerated()), id: \.element.id) { index, stats in
-                        HStack(spacing: 12) {
-                            // 领域名称与颜色
-                            HStack(spacing: 7) {
-                                Circle()
-                                    .fill(Color(hex: stats.colorHex))
-                                    .frame(width: 8, height: 8)
+            if areasGranularity == .detailed {
+                let pList = projectStatsList
+                if pList.isEmpty {
+                    emptyStatsPlaceholder
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(pList.enumerated()), id: \.element.id) { index, p in
+                            HStack(spacing: 12) {
+                                // 子项目名称与颜色
+                                HStack(spacing: 7) {
+                                    Circle()
+                                        .fill(Color(hex: p.projectColorHex))
+                                        .frame(width: 8, height: 8)
 
-                                Text(stats.name)
-                                    .font(.system(.subheadline, design: .rounded, weight: .medium))
-                                    .lineLimit(1)
+                                    Text(p.projectName)
+                                        .font(.system(.subheadline, design: .rounded, weight: .medium))
+                                        .lineLimit(1)
 
-                                if !stats.isCurrentArea {
-                                    Text("历史保留")
-                                        .font(.system(size: 9, weight: .medium))
-                                        .padding(.horizontal, 4)
-                                        .padding(.vertical, 1)
-                                        .background(.secondary.opacity(0.12), in: Capsule())
-                                        .foregroundStyle(.secondary)
-                                        .help("该领域已被删除，但以往的专注记录已被永久安全保留")
+                                    Text(p.areaName)
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(Color(hex: p.areaColorHex))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Color(hex: p.areaColorHex).opacity(0.12), in: Capsule())
                                 }
-                            }
-                            .frame(width: 130, alignment: .leading)
+                                .frame(width: 170, alignment: .leading)
 
-                            // 占比进度条 + 百分比
-                            HStack(spacing: 8) {
-                                GeometryReader { geo in
-                                    ZStack(alignment: .leading) {
-                                        Capsule()
-                                            .fill(Color.primary.opacity(0.06))
-                                        Capsule()
-                                            .fill(Color(hex: stats.colorHex))
-                                            .frame(width: max(0, min(geo.size.width, geo.size.width * CGFloat(stats.share))))
+                                // 占比进度条 + 百分比
+                                HStack(spacing: 8) {
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule()
+                                                .fill(Color.primary.opacity(0.06))
+                                            Capsule()
+                                                .fill(Color(hex: p.projectColorHex))
+                                                .frame(width: max(0, min(geo.size.width, geo.size.width * CGFloat(p.share))))
+                                        }
                                     }
+                                    .frame(height: 5)
+
+                                    Text(String(format: "%.1f%%", p.share * 100))
+                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 42, alignment: .trailing)
                                 }
-                                .frame(height: 5)
 
-                                Text(String(format: "%.1f%%", stats.share * 100))
-                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 42, alignment: .trailing)
+                                // 累计专注时长与轮次
+                                HStack(spacing: 5) {
+                                    Text(DurationText.readable(p.seconds))
+                                        .font(.system(.subheadline, design: .rounded, weight: .semibold))
+
+                                    Text("·")
+                                        .foregroundStyle(.tertiary)
+
+                                    Text("\(p.count) 次")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(minWidth: 120, alignment: .trailing)
                             }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
 
-                            // 累计专注时长与轮次
-                            HStack(spacing: 5) {
-                                Text(DurationText.readable(stats.totalSeconds))
-                                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
-
-                                Text("·")
-                                    .foregroundStyle(.tertiary)
-
-                                Text("\(stats.count) 次")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                            if index < pList.count - 1 {
+                                Divider()
+                                    .padding(.leading, 14)
                             }
-                            .frame(minWidth: 120, alignment: .trailing)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-
-                        if index < statsList.count - 1 {
-                            Divider()
-                                .padding(.leading, 14)
                         }
                     }
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+                    }
                 }
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+            } else {
+                // 精简投入分布（仅展示有记录的领域，避免空行占据空间）
+                let statsList = areaStatsList
+                if statsList.isEmpty {
+                    emptyStatsPlaceholder
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(statsList.enumerated()), id: \.element.id) { index, stats in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 12) {
+                                    // 领域名称与颜色
+                                    HStack(spacing: 7) {
+                                        Circle()
+                                            .fill(Color(hex: stats.colorHex))
+                                            .frame(width: 8, height: 8)
+
+                                        Text(stats.name)
+                                            .font(.system(.subheadline, design: .rounded, weight: .medium))
+                                            .lineLimit(1)
+
+                                        if !stats.isCurrentArea {
+                                            Text("历史保留")
+                                                .font(.system(size: 9, weight: .medium))
+                                                .padding(.horizontal, 4)
+                                                .padding(.vertical, 1)
+                                                .background(.secondary.opacity(0.12), in: Capsule())
+                                                .foregroundStyle(.secondary)
+                                                .help("该领域已被删除，但以往的专注记录已被永久安全保留")
+                                        }
+                                    }
+                                    .frame(width: 130, alignment: .leading)
+
+                                    // 占比进度条 + 百分比
+                                    HStack(spacing: 8) {
+                                        GeometryReader { geo in
+                                            ZStack(alignment: .leading) {
+                                                Capsule()
+                                                    .fill(Color.primary.opacity(0.06))
+                                                Capsule()
+                                                    .fill(Color(hex: stats.colorHex))
+                                                    .frame(width: max(0, min(geo.size.width, geo.size.width * CGFloat(stats.share))))
+                                            }
+                                        }
+                                        .frame(height: 5)
+
+                                        Text(String(format: "%.1f%%", stats.share * 100))
+                                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 42, alignment: .trailing)
+                                    }
+
+                                    // 累计专注时长与轮次
+                                    HStack(spacing: 5) {
+                                        Text(DurationText.readable(stats.totalSeconds))
+                                            .font(.system(.subheadline, design: .rounded, weight: .semibold))
+
+                                        Text("·")
+                                            .foregroundStyle(.tertiary)
+
+                                        Text("\(stats.count) 次")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .frame(minWidth: 120, alignment: .trailing)
+                                }
+
+                                // 子项目投入细分预览
+                                if !stats.projectStats.isEmpty {
+                                    FlowLayout(spacing: 6) {
+                                        ForEach(stats.projectStats) { p in
+                                            HStack(spacing: 4) {
+                                                Circle()
+                                                    .fill(Color(hex: p.colorHex))
+                                                    .frame(width: 5, height: 5)
+                                                Text(p.name)
+                                                    .font(.system(size: 10, weight: .medium))
+                                                    .foregroundStyle(.primary.opacity(0.85))
+                                                Text(DurationText.readable(p.seconds))
+                                                    .font(.system(size: 9))
+                                                    .foregroundStyle(.secondary)
+                                                Text("(\(String(format: "%.0f%%", p.share * 100)))")
+                                                    .font(.system(size: 9))
+                                                    .foregroundStyle(.tertiary)
+                                            }
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2.5)
+                                            .background(Color(hex: p.colorHex).opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                                        }
+                                    }
+                                    .padding(.leading, 15)
+                                    .padding(.top, 2)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+
+                            if index < statsList.count - 1 {
+                                Divider()
+                                    .padding(.leading, 14)
+                            }
+                        }
+                    }
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+                    }
                 }
             }
+        }
+    }
+
+    private var emptyStatsPlaceholder: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "clock")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("该时间范围内暂无专注记录")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .padding(.vertical, 14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
         }
     }
 
@@ -626,7 +841,7 @@ struct AreasView: View {
     }
 }
 
-// MARK: - Area Row (现有领域列表行)
+// MARK: - Area Row (现有领域与阶段性子项目)
 private struct AreaRow: View {
     @EnvironmentObject private var model: AppModel
     let area: FocusArea
@@ -634,76 +849,202 @@ private struct AreaRow: View {
 
     @State private var name: String
     @State private var colorHex: String
+    @State private var newProjectName = ""
+    @State private var newProjectColor: String
+    @State private var isAddingProject = false
+    @State private var showArchivedProjects = false
 
     init(area: FocusArea, onDelete: @escaping () -> Void) {
         self.area = area
         self.onDelete = onDelete
         _name = State(initialValue: area.name)
         _colorHex = State(initialValue: area.colorHex)
+        _newProjectColor = State(initialValue: AreaPalette.defaultProjectColor(index: area.projects.count, areaColorHex: area.colorHex))
     }
 
     private var isCurrentActiveRun: Bool {
         model.data.activeRun?.areaID == area.id
     }
 
+    private var activeProjects: [FocusProject] {
+        area.projects.filter { !$0.isArchived }
+    }
+
+    private var archivedProjects: [FocusProject] {
+        area.projects.filter { $0.isArchived }
+    }
+
     var body: some View {
-        HStack(spacing: 14) {
-            // Color dot with glow
-            Circle()
-                .fill(Color(hex: colorHex))
-                .frame(width: 14, height: 14)
-                .shadow(color: Color(hex: colorHex).opacity(0.35), radius: 2)
+        VStack(alignment: .leading, spacing: 10) {
+            // 顶栏：大类信息与控制
+            HStack(spacing: 12) {
+                // Color dot with glow
+                Circle()
+                    .fill(Color(hex: colorHex))
+                    .frame(width: 14, height: 14)
+                    .shadow(color: Color(hex: colorHex).opacity(0.35), radius: 2)
 
-            // Name textfield (instant inline editing)
-            TextField("领域名称", text: $name)
-                .textFieldStyle(.plain)
-                .font(.system(.body, design: .rounded, weight: .medium))
-                .onSubmit(save)
-                .onChange(of: name) { _, _ in save() }
+                // Name textfield (instant inline editing)
+                TextField("大类名称", text: $name)
+                    .textFieldStyle(.plain)
+                    .font(.system(.body, design: .rounded, weight: .bold))
+                    .onSubmit(save)
+                    .onChange(of: name) { _, _ in save() }
 
-            // Active badge
-            if isCurrentActiveRun {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(.green)
-                        .frame(width: 5, height: 5)
-                    Text("进行中")
-                        .font(.system(size: 10, weight: .bold))
+                // Active badge
+                if isCurrentActiveRun {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(.green)
+                            .frame(width: 5, height: 5)
+                        Text("计时进行中")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.green.opacity(0.15), in: Capsule())
+                    .foregroundStyle(.green)
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(.green.opacity(0.15), in: Capsule())
-                .foregroundStyle(.green)
+
+                Spacer()
+
+                // Palette Picker
+                PalettePicker(selectedHex: $colorHex)
+                    .onChange(of: colorHex) { _, _ in save() }
+
+                // Go to timer button
+                Button {
+                    model.selectedAreaID = area.id
+                    model.selectedPage = .timer
+                } label: {
+                    Image(systemName: "timer")
+                        .font(.system(size: 13))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("以此领域开始专注")
+
+                // Trash button
+                Button(role: .destructive, action: onDelete) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 13))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("删除大类；已有历史记录不会被删除")
             }
 
-            Spacer()
+            // 次栏：阶段性子项目（阶段性进行的事务）
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text("阶段性子项目")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.secondary)
 
-            // Palette Picker
-            PalettePicker(selectedHex: $colorHex)
-                .onChange(of: colorHex) { _, _ in save() }
+                    Text("(\(activeProjects.count))")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
 
-            // Go to timer button
-            Button {
-                model.selectedAreaID = area.id
-                model.selectedPage = .timer
-            } label: {
-                Image(systemName: "timer")
-                    .font(.system(size: 13))
+                    Spacer()
+
+                    if !isAddingProject {
+                        Button {
+                            isAddingProject = true
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "plus")
+                                Text("添加子项目")
+                            }
+                            .font(.system(size: 11))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Color.accentColor)
+                    }
+                }
+
+                // 进行中的子项目
+                if activeProjects.isEmpty && !isAddingProject {
+                    Text("暂无活跃子项目，点击右上角添加（如：做实验、读论文、刷面经）")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 2)
+                } else {
+                    FlowLayout(spacing: 6) {
+                        ForEach(activeProjects) { project in
+                            ActiveProjectChip(model: model, area: area, project: project)
+                        }
+                    }
+                }
+
+                // 添加输入栏
+                if isAddingProject {
+                    HStack(spacing: 6) {
+                        TextField("子项目名称 (如：实验 A、刷题)", text: $newProjectName)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+                            .onSubmit(addProject)
+
+                        PalettePicker(selectedHex: $newProjectColor, size: 13, count: 6)
+
+                        Button("保存", action: addProject)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(newProjectName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        Button("取消") {
+                            newProjectName = ""
+                            isAddingProject = false
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(.top, 2)
+                }
+
+                // 已归档 / 结束阶段项目（折叠展示）
+                if !archivedProjects.isEmpty {
+                    DisclosureGroup(
+                        isExpanded: $showArchivedProjects,
+                        content: {
+                            FlowLayout(spacing: 6) {
+                                ForEach(archivedProjects) { project in
+                                    HStack(spacing: 4) {
+                                        Circle()
+                                            .fill(Color(hex: project.colorHex))
+                                            .frame(width: 6, height: 6)
+                                        Text(project.name)
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.secondary)
+
+                                        Button {
+                                            model.toggleProjectArchive(inAreaID: area.id, projectID: project.id)
+                                        } label: {
+                                            Image(systemName: "arrow.uturn.backward")
+                                                .font(.system(size: 9))
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("重新激活为此阶段的活跃项目")
+                                    }
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 5))
+                                }
+                            }
+                            .padding(.top, 4)
+                        },
+                        label: {
+                            Text("已结束阶段的子项目 (\(archivedProjects.count) 个)")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                        }
+                    )
+                    .padding(.top, 2)
+                }
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .help("以此领域开始专注")
-
-            // Trash button
-            Button(role: .destructive, action: onDelete) {
-                Image(systemName: "trash")
-                    .font(.system(size: 13))
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .help("删除领域；已有历史记录不会被删除")
+            .padding(.leading, 26)
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 10)
     }
 
     private func save() {
@@ -711,32 +1052,149 @@ private struct AreaRow: View {
         guard !clean.isEmpty else { return }
         model.updateArea(area, name: clean, colorHex: colorHex)
     }
+
+    private func addProject() {
+        let clean = newProjectName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        model.addProject(toAreaID: area.id, name: clean, colorHex: newProjectColor)
+        newProjectName = ""
+        isAddingProject = false
+        newProjectColor = AreaPalette.defaultProjectColor(index: area.projects.count + 1, areaColorHex: area.colorHex)
+    }
 }
 
 // MARK: - Palette Picker
 struct PalettePicker: View {
     @Binding var selectedHex: String
+    var size: CGFloat = 16
+    var count: Int = 8
 
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(AreaPalette.colors.prefix(8), id: \.self) { hex in
+        HStack(spacing: size < 16 ? 4 : 6) {
+            ForEach(AreaPalette.colors.prefix(count), id: \.self) { hex in
                 Button {
                     selectedHex = hex
                 } label: {
                     Circle()
                         .fill(Color(hex: hex))
-                        .frame(width: 16, height: 16)
+                        .frame(width: size, height: size)
                         .overlay {
                             if selectedHex.caseInsensitiveCompare(hex) == .orderedSame {
                                 Circle()
-                                    .strokeBorder(.primary, lineWidth: 2)
-                                    .padding(-3)
+                                    .strokeBorder(.primary, lineWidth: size < 16 ? 1.5 : 2)
+                                    .padding(size < 16 ? -2 : -3)
                             }
                         }
                 }
                 .buttonStyle(.plain)
-                .help(hex)
+                .help(AreaPalette.colorName(for: hex))
             }
         }
     }
 }
+
+// MARK: - Active Project Chip
+struct ActiveProjectChip: View {
+    @ObservedObject var model: AppModel
+    let area: FocusArea
+    let project: FocusProject
+    @State private var isShowingColorPicker: Bool = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Button {
+                isShowingColorPicker.toggle()
+            } label: {
+                Circle()
+                    .fill(Color(hex: project.colorHex))
+                    .frame(width: 7, height: 7)
+            }
+            .buttonStyle(.plain)
+            .help("点击修改颜色")
+
+            Text(project.name)
+                .font(.system(size: 11))
+
+            Menu {
+                Button {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        isShowingColorPicker = true
+                    }
+                } label: {
+                    Label("更改颜色", systemImage: "paintpalette")
+                }
+
+                Divider()
+
+                Button {
+                    model.toggleProjectArchive(inAreaID: area.id, projectID: project.id)
+                } label: {
+                    Label("阶段结束 / 归档", systemImage: "archivebox")
+                }
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color(hex: project.colorHex).opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
+        .overlay {
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(Color(hex: project.colorHex).opacity(0.35), lineWidth: 1)
+        }
+        .popover(isPresented: $isShowingColorPicker, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("选择子项目颜色")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+
+                PaletteGrid(
+                    selectedHex: project.colorHex,
+                    onSelect: { hex in
+                        model.updateProjectColor(inAreaID: area.id, projectID: project.id, colorHex: hex)
+                        isShowingColorPicker = false
+                    }
+                )
+            }
+            .padding(10)
+        }
+    }
+}
+
+// MARK: - Palette Grid
+struct PaletteGrid: View {
+    let selectedHex: String
+    let onSelect: (String) -> Void
+    var size: CGFloat = 16
+
+    private let columns = Array(repeating: GridItem(.fixed(18), spacing: 6), count: 8)
+
+    var body: some View {
+        LazyVGrid(columns: columns, spacing: 6) {
+            ForEach(AreaPalette.colors, id: \.self) { hex in
+                Button {
+                    onSelect(hex)
+                } label: {
+                    Circle()
+                        .fill(Color(hex: hex))
+                        .frame(width: size, height: size)
+                        .overlay {
+                            if selectedHex.caseInsensitiveCompare(hex) == .orderedSame {
+                                Circle()
+                                    .strokeBorder(.primary, lineWidth: 1.5)
+                                    .padding(-2.5)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .help(AreaPalette.colorName(for: hex))
+            }
+        }
+    }
+}
+

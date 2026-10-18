@@ -16,6 +16,7 @@ final class AppModel: ObservableObject {
     @Published var selectedPage: Page = .timer
     @Published var statisticsDate = Date()
     @Published var errorMessage: String?
+    @Published var isShowingManualEntry = false
 
     private static let themeStorageKey = "focusledger.appearance.theme"
     @Published var theme: AppTheme {
@@ -71,6 +72,15 @@ final class AppModel: ObservableObject {
         get { data.selectedAreaID }
         set {
             data.selectedAreaID = newValue
+            normalizeSelection()
+            persist()
+        }
+    }
+
+    var selectedProjectID: UUID? {
+        get { data.selectedProjectID }
+        set {
+            data.selectedProjectID = newValue
             persist()
         }
     }
@@ -89,6 +99,60 @@ final class AppModel: ObservableObject {
             data.restMinutes = min(120, max(1, newValue))
             persist()
         }
+    }
+
+    var focusMinutePresets: [Int] {
+        get { data.focusMinutePresets }
+        set {
+            let sanitized = Array(Set(newValue.filter { $0 >= 1 && $0 <= 240 })).sorted()
+            data.focusMinutePresets = sanitized.isEmpty ? [25, 45, 50, 60, 90] : sanitized
+            persist()
+        }
+    }
+
+    var restMinutePresets: [Int] {
+        get { data.restMinutePresets }
+        set {
+            let sanitized = Array(Set(newValue.filter { $0 >= 1 && $0 <= 120 })).sorted()
+            data.restMinutePresets = sanitized.isEmpty ? [5, 10, 15, 20] : sanitized
+            persist()
+        }
+    }
+
+    func addFocusPreset(_ minutes: Int) {
+        var current = focusMinutePresets
+        if !current.contains(minutes) && minutes >= 1 && minutes <= 240 {
+            current.append(minutes)
+            focusMinutePresets = current
+        }
+    }
+
+    func removeFocusPreset(_ minutes: Int) {
+        var current = focusMinutePresets
+        current.removeAll { $0 == minutes }
+        focusMinutePresets = current
+    }
+
+    func resetFocusPresets() {
+        focusMinutePresets = [25, 45, 50, 60, 90]
+    }
+
+    func addRestPreset(_ minutes: Int) {
+        var current = restMinutePresets
+        if !current.contains(minutes) && minutes >= 1 && minutes <= 120 {
+            current.append(minutes)
+            restMinutePresets = current
+        }
+    }
+
+    func removeRestPreset(_ minutes: Int) {
+        var current = restMinutePresets
+        current.removeAll { $0 == minutes }
+        restMinutePresets = current
+    }
+
+    func resetRestPresets() {
+        restMinutePresets = [5, 10, 15, 20]
     }
 
     var dayStartHour: Int {
@@ -169,12 +233,17 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func addArea(name: String, colorHex: String) {
+    func addArea(name: String, colorHex: String, initialProjects: [String] = []) {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty else { return }
-        let area = FocusArea(name: cleanName, colorHex: colorHex)
+        let projects = initialProjects
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .map { FocusProject(name: $0) }
+        let area = FocusArea(name: cleanName, colorHex: colorHex, projects: projects)
         data.areas.append(area)
         data.selectedAreaID = area.id
+        data.selectedProjectID = area.projects.first?.id
         persist()
     }
 
@@ -197,10 +266,177 @@ final class AppModel: ObservableObject {
         persist()
     }
 
+    @discardableResult
+    func addProject(toAreaID areaID: UUID, name: String, colorHex: String? = nil) -> FocusProject? {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty,
+              let index = data.areas.firstIndex(where: { $0.id == areaID }) else { return nil }
+        let chosenColor = colorHex ?? AreaPalette.defaultProjectColor(
+            index: data.areas[index].projects.count,
+            areaColorHex: data.areas[index].colorHex
+        )
+        let project = FocusProject(name: cleanName, colorHex: chosenColor)
+        data.areas[index].projects.append(project)
+        if data.selectedAreaID == areaID {
+            data.selectedProjectID = project.id
+        }
+        persist()
+        return project
+    }
+
+    func updateProjectColor(inAreaID areaID: UUID, projectID: UUID, colorHex: String) {
+        guard let areaIndex = data.areas.firstIndex(where: { $0.id == areaID }),
+              let projIndex = data.areas[areaIndex].projects.firstIndex(where: { $0.id == projectID }) else { return }
+        data.areas[areaIndex].projects[projIndex].colorHex = colorHex
+        if data.activeRun?.projectID == projectID {
+            data.activeRun?.projectColorHex = colorHex
+        }
+        for sIndex in data.sessions.indices where data.sessions[sIndex].projectID == projectID {
+            data.sessions[sIndex].projectColorHex = colorHex
+        }
+        persist()
+    }
+
+    func renameProject(inAreaID areaID: UUID, projectID: UUID, newName: String) {
+        let cleanName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty,
+              let areaIndex = data.areas.firstIndex(where: { $0.id == areaID }),
+              let projIndex = data.areas[areaIndex].projects.firstIndex(where: { $0.id == projectID }) else { return }
+        data.areas[areaIndex].projects[projIndex].name = cleanName
+        for sIndex in data.sessions.indices where data.sessions[sIndex].projectID == projectID {
+            data.sessions[sIndex].projectName = cleanName
+        }
+        persist()
+    }
+
+    func toggleProjectArchive(inAreaID areaID: UUID, projectID: UUID) {
+        guard let areaIndex = data.areas.firstIndex(where: { $0.id == areaID }),
+              let projIndex = data.areas[areaIndex].projects.firstIndex(where: { $0.id == projectID }) else { return }
+        let newState = !data.areas[areaIndex].projects[projIndex].isArchived
+        data.areas[areaIndex].projects[projIndex].isArchived = newState
+        if newState && data.selectedProjectID == projectID {
+            normalizeSelection()
+        }
+        persist()
+    }
+
+    func deleteProject(inAreaID areaID: UUID, projectID: UUID) {
+        guard let areaIndex = data.areas.firstIndex(where: { $0.id == areaID }) else { return }
+        data.areas[areaIndex].projects.removeAll { $0.id == projectID }
+        if data.selectedProjectID == projectID {
+            normalizeSelection()
+        }
+        persist()
+    }
+
+    /// Updates the focus area of an existing historical session.
+    func updateSessionArea(sessionID: UUID, to newArea: FocusArea, project: FocusProject? = nil) {
+        guard let index = data.sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        data.sessions[index].areaID = newArea.id
+        data.sessions[index].areaName = newArea.name
+        data.sessions[index].areaColorHex = newArea.colorHex
+        data.sessions[index].projectID = project?.id
+        data.sessions[index].projectName = project?.name
+        data.sessions[index].projectColorHex = project?.colorHex
+        persist()
+    }
+
+    /// Deletes a historical focus session.
+    func deleteSession(id: UUID) {
+        data.sessions.removeAll { $0.id == id }
+        persist()
+    }
+
+    /// Adds a manually backfilled focus session.
+    @discardableResult
+    func addManualSession(
+        area: FocusArea,
+        project: FocusProject? = nil,
+        startedAt: Date,
+        endedAt: Date
+    ) -> FocusSession? {
+        guard endedAt > startedAt else { return nil }
+        let focusedSeconds = endedAt.timeIntervalSince(startedAt)
+        let session = FocusSession(
+            id: UUID(),
+            areaID: area.id,
+            areaName: area.name,
+            areaColorHex: area.colorHex,
+            projectID: project?.id,
+            projectName: project?.name,
+            projectColorHex: project?.colorHex,
+            startedAt: startedAt,
+            endedAt: endedAt,
+            focusedSeconds: focusedSeconds,
+            plannedSeconds: focusedSeconds,
+            completed: true,
+            restedSeconds: 0,
+            focusSegments: [TimedSegment(startedAt: startedAt, endedAt: endedAt)],
+            restSegments: []
+        )
+        data.sessions.append(session)
+        statisticsDate = FocusStatistics.ledgerDay(of: startedAt, dayStartHour: data.dayStartHour)
+        persist()
+        return session
+    }
+
+    /// Updates the focus area and project for the currently running focus or rest session.
+    func updateActiveRun(area: FocusArea, project: FocusProject) {
+        guard var run = data.activeRun else { return }
+        run.areaID = area.id
+        run.areaName = area.name
+        run.areaColorHex = area.colorHex
+        run.projectID = project.id
+        run.projectName = project.name
+        run.projectColorHex = project.colorHex
+        data.activeRun = run
+
+        // If the focus phase has already concluded and recorded a session (e.g. resting), update that session too.
+        if let sessionID = run.focusSessionID,
+           let index = data.sessions.firstIndex(where: { $0.id == sessionID }) {
+            data.sessions[index].areaID = area.id
+            data.sessions[index].areaName = area.name
+            data.sessions[index].areaColorHex = area.colorHex
+            data.sessions[index].projectID = project.id
+            data.sessions[index].projectName = project.name
+            data.sessions[index].projectColorHex = project.colorHex
+        }
+
+        persist()
+        scheduleCurrentNotification()
+    }
+
+    /// Backwards compatibility helper to update area and pick its first active project.
+    func updateActiveRunArea(to newArea: FocusArea) {
+        if let project = newArea.projects.first(where: { !$0.isArchived }) {
+            updateActiveRun(area: newArea, project: project)
+        } else {
+            guard var run = data.activeRun else { return }
+            run.areaID = newArea.id
+            run.areaName = newArea.name
+            run.areaColorHex = newArea.colorHex
+            run.projectID = nil
+            run.projectName = nil
+            data.activeRun = run
+            if let sessionID = run.focusSessionID,
+               let index = data.sessions.firstIndex(where: { $0.id == sessionID }) {
+                data.sessions[index].areaID = newArea.id
+                data.sessions[index].areaName = newArea.name
+                data.sessions[index].areaColorHex = newArea.colorHex
+                data.sessions[index].projectID = nil
+                data.sessions[index].projectName = nil
+            }
+            persist()
+            scheduleCurrentNotification()
+        }
+    }
+
     func startFocus() {
         guard data.activeRun == nil,
               let areaID = data.selectedAreaID,
-              let area = data.areas.first(where: { $0.id == areaID }) else { return }
+              let area = data.areas.first(where: { $0.id == areaID }),
+              let projectID = data.selectedProjectID,
+              let project = area.projects.first(where: { $0.id == projectID && !$0.isArchived }) else { return }
 
         let start = Date()
         let focusSeconds = TimeInterval(data.focusMinutes * 60)
@@ -210,6 +446,9 @@ final class AppModel: ObservableObject {
             areaID: area.id,
             areaName: area.name,
             areaColorHex: area.colorHex,
+            projectID: project.id,
+            projectName: project.name,
+            projectColorHex: project.colorHex,
             sessionStartedAt: start,
             segmentStartedAt: start,
             targetEndAt: start.addingTimeInterval(focusSeconds),
@@ -447,6 +686,9 @@ final class AppModel: ObservableObject {
             areaID: run.areaID,
             areaName: run.areaName,
             areaColorHex: run.areaColorHex,
+            projectID: run.projectID,
+            projectName: run.projectName,
+            projectColorHex: run.projectColorHex,
             startedAt: run.sessionStartedAt,
             endedAt: endedAt,
             focusedSeconds: run.accumulatedFocusSeconds,
@@ -475,20 +717,33 @@ final class AppModel: ObservableObject {
 
     private func normalizeSelection() {
         if let selected = data.selectedAreaID,
-           data.areas.contains(where: { $0.id == selected }) {
+           let area = data.areas.first(where: { $0.id == selected }) {
+            let activeProjects = area.projects.filter { !$0.isArchived }
+            if let projID = data.selectedProjectID, activeProjects.contains(where: { $0.id == projID }) {
+                return
+            }
+            data.selectedProjectID = activeProjects.first?.id
             return
         }
+
         data.selectedAreaID = data.areas.first?.id
+        if let firstArea = data.areas.first {
+            let activeProjects = firstArea.projects.filter { !$0.isArchived }
+            data.selectedProjectID = activeProjects.first?.id
+        } else {
+            data.selectedProjectID = nil
+        }
     }
 
     private func scheduleCurrentNotification() {
         guard let run = data.activeRun else { return }
+        let projectSuffix = (run.projectName?.isEmpty == false) ? "（\(run.projectName!)）" : ""
         switch run.phase {
         case .focusing:
             NotificationService.schedule(
                 at: run.targetEndAt,
                 title: "专注时间已到",
-                body: "\(run.areaName)的本轮专注已完成。"
+                body: "\(run.areaName)\(projectSuffix)的本轮专注已完成。"
             )
         case .resting:
             NotificationService.schedule(

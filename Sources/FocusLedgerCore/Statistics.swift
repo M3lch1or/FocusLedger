@@ -15,6 +15,44 @@ public struct AreaSummary: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct ProjectSummary: Identifiable, Equatable, Sendable {
+    public var id: String { "\(projectID?.uuidString ?? "none")-\(projectName)" }
+    public let projectID: UUID?
+    public let projectName: String
+    public let colorHex: String
+    public let focusedSeconds: TimeInterval
+
+    public init(projectID: UUID?, projectName: String, colorHex: String = "#0A84FF", focusedSeconds: TimeInterval) {
+        self.projectID = projectID
+        self.projectName = projectName
+        self.colorHex = colorHex
+        self.focusedSeconds = focusedSeconds
+    }
+}
+
+public struct AreaDetailSummary: Identifiable, Equatable, Sendable {
+    public var id: String { "\(areaID.uuidString)-\(areaName)" }
+    public let areaID: UUID
+    public let areaName: String
+    public let colorHex: String
+    public let totalFocusedSeconds: TimeInterval
+    public let projectSummaries: [ProjectSummary]
+
+    public init(
+        areaID: UUID,
+        areaName: String,
+        colorHex: String,
+        totalFocusedSeconds: TimeInterval,
+        projectSummaries: [ProjectSummary]
+    ) {
+        self.areaID = areaID
+        self.areaName = areaName
+        self.colorHex = colorHex
+        self.totalFocusedSeconds = totalFocusedSeconds
+        self.projectSummaries = projectSummaries
+    }
+}
+
 public struct WorkCategorySummary: Identifiable, Equatable, Sendable {
     public let id: String
     public let name: String
@@ -173,6 +211,28 @@ public enum FocusStatistics {
         total(fromDaySessions: daily) + restTotal(fromDaySessions: daily)
     }
 
+    /// Helper to resolve the effective color for a session's project.
+    public static func resolveProjectColor(session: FocusSession, areas: [FocusArea] = []) -> String? {
+        if let hex = session.projectColorHex, !hex.isEmpty {
+            return hex
+        }
+        if let projID = session.projectID {
+            for area in areas {
+                if let proj = area.projects.first(where: { $0.id == projID }) {
+                    return proj.colorHex
+                }
+            }
+        }
+        if let projName = session.projectName {
+            for area in areas where area.id == session.areaID {
+                if let proj = area.projects.first(where: { $0.name == projName }) {
+                    return proj.colorHex
+                }
+            }
+        }
+        return nil
+    }
+
     /// Focus areas keep their configured colors; recorded rest is a separate green category.
     public static func workSummaries(fromDaySessions daily: [FocusSession]) -> [WorkCategorySummary] {
         var categories = summaries(fromDaySessions: daily).filter { $0.focusedSeconds > 0 }.map {
@@ -190,6 +250,63 @@ public enum FocusStatistics {
         return categories
     }
 
+    /// Sub-projects keep their configured colors; unassigned sessions group under their area.
+    public static func projectWorkSummaries(
+        fromDaySessions daily: [FocusSession],
+        areas: [FocusArea] = []
+    ) -> [WorkCategorySummary] {
+        var categories: [WorkCategorySummary] = []
+        let grouped = Dictionary(grouping: daily) { session -> String in
+            let pName = session.projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let pName, !pName.isEmpty {
+                return "\(session.areaID.uuidString)-\(pName)"
+            } else {
+                return "\(session.areaID.uuidString)-unassigned"
+            }
+        }
+
+        for (_, sessions) in grouped {
+            guard let sample = sessions.first else { continue }
+            let total = sessions.reduce(0) { $0 + $1.focusedSeconds }
+            guard total > 0 else { continue }
+            let pName = sample.projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let displayName: String
+            let colorHex: String
+            let id: String
+
+            if let pName, !pName.isEmpty {
+                displayName = "\(sample.areaName) · \(pName)"
+                colorHex = resolveProjectColor(session: sample, areas: areas) ?? sample.areaColorHex
+                id = sample.projectID?.uuidString ?? "\(sample.areaID.uuidString)-\(pName)"
+            } else {
+                displayName = "\(sample.areaName) (未细分)"
+                colorHex = sample.areaColorHex
+                id = "\(sample.areaID.uuidString)-unassigned"
+            }
+
+            categories.append(WorkCategorySummary(
+                id: id,
+                name: displayName,
+                colorHex: colorHex,
+                seconds: total
+            ))
+        }
+
+        categories.sort { $0.seconds > $1.seconds }
+
+        let rest = restTotal(fromDaySessions: daily)
+        if rest > 0 {
+            categories.append(WorkCategorySummary(
+                id: restCategoryID,
+                name: "休息",
+                colorHex: restColorHex,
+                seconds: rest
+            ))
+        }
+
+        return categories
+    }
+
     /// Splits real focus/rest intervals at clock-hour boundaries. Older records
     /// lack pause intervals, so their first `focusedSeconds` from `startedAt`
     /// and `restedSeconds` from `endedAt` are the best available placement.
@@ -197,13 +314,31 @@ public enum FocusStatistics {
         fromDaySessions daily: [FocusSession],
         on day: Date,
         dayStartHour: Int,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        granularity: ChartGranularity = .overview,
+        areas: [FocusArea] = []
     ) -> [WorkMinuteBlock] {
         let window = interval(ofLedgerDay: day, dayStartHour: dayStartHour, calendar: calendar)
         var blocks: [WorkMinuteBlock] = []
 
         for session in daily {
-            let categoryID = "\(session.areaID.uuidString)-\(session.areaName)-\(session.areaColorHex)"
+            let categoryID: String
+            let colorHex: String
+
+            if granularity == .detailed {
+                let pName = session.projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let pName, !pName.isEmpty {
+                    categoryID = session.projectID?.uuidString ?? "\(session.areaID.uuidString)-\(pName)"
+                    colorHex = resolveProjectColor(session: session, areas: areas) ?? session.areaColorHex
+                } else {
+                    categoryID = "\(session.areaID.uuidString)-unassigned"
+                    colorHex = session.areaColorHex
+                }
+            } else {
+                categoryID = "\(session.areaID.uuidString)-\(session.areaName)-\(session.areaColorHex)"
+                colorHex = session.areaColorHex
+            }
+
             let focusIntervals: [TimedSegment]
             if let exact = session.focusSegments {
                 focusIntervals = exact
@@ -218,7 +353,7 @@ public enum FocusStatistics {
                     for: segment,
                     idPrefix: "\(session.id.uuidString)-focus-\(index)",
                     categoryID: categoryID,
-                    colorHex: session.areaColorHex,
+                    colorHex: colorHex,
                     window: window,
                     calendar: calendar,
                     to: &blocks
@@ -343,6 +478,50 @@ public enum FocusStatistics {
         let colorHex: String
     }
 
+    private struct ProjectKey: Hashable {
+        let projectID: UUID?
+        let projectName: String
+        let colorHex: String
+    }
+
+    public static func areaDetailSummaries(
+        fromDaySessions daily: [FocusSession],
+        areas: [FocusArea] = []
+    ) -> [AreaDetailSummary] {
+        let groupedByArea = Dictionary(grouping: daily) {
+            SummaryKey(areaID: $0.areaID, areaName: $0.areaName, colorHex: $0.areaColorHex)
+        }
+
+        return groupedByArea.map { areaKey, areaSessions in
+            let totalSeconds = areaSessions.reduce(0) { $0 + $1.focusedSeconds }
+
+            let groupedByProject = Dictionary(grouping: areaSessions) { session in
+                let color = resolveProjectColor(session: session, areas: areas) ?? areaKey.colorHex
+                return ProjectKey(
+                    projectID: session.projectID,
+                    projectName: session.projectName ?? "未细分",
+                    colorHex: color
+                )
+            }
+
+            let projectSummaries = groupedByProject.map { projKey, projSessions in
+                ProjectSummary(
+                    projectID: projKey.projectID,
+                    projectName: projKey.projectName,
+                    colorHex: projKey.colorHex,
+                    focusedSeconds: projSessions.reduce(0) { $0 + $1.focusedSeconds }
+                )
+            }.sorted { $0.focusedSeconds > $1.focusedSeconds }
+
+            return AreaDetailSummary(
+                areaID: areaKey.areaID,
+                areaName: areaKey.areaName,
+                colorHex: areaKey.colorHex,
+                totalFocusedSeconds: totalSeconds,
+                projectSummaries: projectSummaries
+            )
+        }.sorted { $0.totalFocusedSeconds > $1.totalFocusedSeconds }
+    }
 }
 
 public enum DurationText {

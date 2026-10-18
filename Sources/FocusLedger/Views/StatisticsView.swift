@@ -4,7 +4,10 @@ import SwiftUI
 
 struct StatisticsView: View {
     @EnvironmentObject private var model: AppModel
+    @AppStorage("statisticsChartGranularity") private var chartGranularity: ChartGranularity = .overview
     @State private var isSessionsExpanded = false
+    @State private var sessionToDelete: FocusSession?
+    @State private var isShowingDeleteAlert = false
 
     /// Everything the page shows, derived from one filter pass over the
     /// session history per body evaluation.
@@ -14,9 +17,13 @@ struct StatisticsView: View {
             from: model.sessions,
             dayStartHour: model.dayStartHour
         )
+        let summaries = (chartGranularity == .detailed)
+            ? FocusStatistics.projectWorkSummaries(fromDaySessions: daily, areas: model.areas)
+            : FocusStatistics.workSummaries(fromDaySessions: daily)
         return DayStats(
             sessions: daily,
-            summaries: FocusStatistics.workSummaries(fromDaySessions: daily),
+            summaries: summaries,
+            detailSummaries: FocusStatistics.areaDetailSummaries(fromDaySessions: daily, areas: model.areas),
             focusSeconds: FocusStatistics.total(fromDaySessions: daily),
             restSeconds: FocusStatistics.restTotal(fromDaySessions: daily),
             workSeconds: FocusStatistics.workTotal(fromDaySessions: daily),
@@ -28,7 +35,9 @@ struct StatisticsView: View {
             minuteBlocks: FocusStatistics.workMinuteBlocks(
                 fromDaySessions: daily,
                 on: model.statisticsDate,
-                dayStartHour: model.dayStartHour
+                dayStartHour: model.dayStartHour,
+                granularity: chartGranularity,
+                areas: model.areas
             )
         )
     }
@@ -36,6 +45,7 @@ struct StatisticsView: View {
     private struct DayStats {
         let sessions: [FocusSession]
         let summaries: [WorkCategorySummary]
+        let detailSummaries: [AreaDetailSummary]
         let focusSeconds: TimeInterval
         let restSeconds: TimeInterval
         let workSeconds: TimeInterval
@@ -116,6 +126,22 @@ struct StatisticsView: View {
                 of: Date(), dayStartHour: model.dayStartHour
             )
         }
+        .confirmationDialog(
+            "确定要删除这条专注记录吗？",
+            isPresented: $isShowingDeleteAlert,
+            titleVisibility: .visible,
+            presenting: sessionToDelete
+        ) { session in
+            Button("删除记录", role: .destructive) {
+                withAnimation(.snappy(duration: 0.2)) {
+                    model.deleteSession(id: session.id)
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { session in
+            let title = (session.projectName?.isEmpty == false) ? "\(session.areaName) · \(session.projectName!)" : session.areaName
+            Text("将删除「\(title)」在 \(sessionTimeString(for: session)) 的专注记录，删除后无法恢复。")
+        }
     }
 
     // MARK: - Header
@@ -132,6 +158,25 @@ struct StatisticsView: View {
                         .padding(.vertical, 3)
                         .background(Color.brand.opacity(0.12), in: Capsule())
                 }
+
+                Spacer()
+
+                Button {
+                    model.isShowingManualEntry = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("补录专注")
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                .keyboardShortcut("n", modifiers: .command)
+                .help("手动补录一条已完成的专注记录 (⌘N)")
             }
 
             HStack(alignment: .center) {
@@ -217,11 +262,21 @@ struct StatisticsView: View {
         } description: {
             Text("完成或提前结束一轮专注后，工作分析和记录会显示在这里。")
         } actions: {
-            if isToday {
-                Button("开始今日第一轮专注") {
-                    model.selectedPage = .timer
+            HStack(spacing: 12) {
+                if isToday {
+                    Button("开始今日第一轮专注") {
+                        model.selectedPage = .timer
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
                 }
-                .buttonStyle(.borderedProminent)
+
+                Button {
+                    model.isShowingManualEntry = true
+                } label: {
+                    Label("补录专注记录", systemImage: "plus")
+                }
+                .buttonStyle(.bordered)
                 .controlSize(.large)
             }
         }
@@ -233,11 +288,21 @@ struct StatisticsView: View {
     // MARK: - Area Share Section
     private func areaShareSection(_ stats: DayStats) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            HStack {
+            HStack(alignment: .center) {
                 Label("领域分布与占比", systemImage: "chart.pie.fill")
                     .font(.title2.bold())
+
                 Spacer()
-                Text("共 \(stats.summaries.count) 项分类")
+
+                Picker("", selection: $chartGranularity.animation(.snappy(duration: 0.2))) {
+                    Text("大类总览").tag(ChartGranularity.overview)
+                    Text("子项细分").tag(ChartGranularity.detailed)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 150)
+
+                Text("共 \(stats.summaries.count) 项\(chartGranularity == .detailed ? "子项" : "大类")")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -260,7 +325,7 @@ struct StatisticsView: View {
                         Text(DurationText.readable(stats.workSeconds))
                             .font(.system(size: 15, weight: .bold, design: .rounded))
                             .multilineTextAlignment(.center)
-                        Text("总周期")
+                        Text(chartGranularity == .detailed ? "细分统计" : "总周期")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -302,6 +367,31 @@ struct StatisticsView: View {
                                 }
                             }
                             .frame(height: 5)
+
+                            // Sub-projects breakdown for this category (when in overview mode)
+                            if chartGranularity == .overview,
+                               let detail = stats.detailSummaries.first(where: { "\($0.areaID.uuidString)-\($0.areaName)-\($0.colorHex)" == summary.id }),
+                               !detail.projectSummaries.isEmpty {
+                                FlowLayout(spacing: 6) {
+                                    ForEach(detail.projectSummaries) { proj in
+                                        HStack(spacing: 4) {
+                                            Circle()
+                                                .fill(Color(hex: proj.colorHex))
+                                                .frame(width: 5, height: 5)
+                                            Text(proj.projectName)
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(.primary.opacity(0.85))
+                                            Text(DurationText.readable(proj.focusedSeconds))
+                                                .font(.system(size: 9))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2.5)
+                                        .background(Color(hex: proj.colorHex).opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                                    }
+                                }
+                                .padding(.top, 2)
+                            }
                         }
                     }
                 }
@@ -448,17 +538,74 @@ struct StatisticsView: View {
     }
 
     private func sessionCard(_ session: FocusSession) -> some View {
-        HStack(spacing: 14) {
-            // Area color accent bar
+        let projColor = FocusStatistics.resolveProjectColor(session: session, areas: model.areas) ?? session.areaColorHex
+        return HStack(spacing: 14) {
+            // Sub-project or Area color accent bar
             RoundedRectangle(cornerRadius: 2)
-                .fill(Color(hex: session.areaColorHex))
+                .fill(Color(hex: projColor))
                 .frame(width: 4, height: 38)
 
             // Area name and time range
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(session.areaName)
-                        .font(.headline)
+                    Menu {
+                        Section("更换记录归属") {
+                            ForEach(model.areas) { area in
+                                let activeProjects = area.projects.filter { !$0.isArchived }
+                                if !activeProjects.isEmpty {
+                                    Section(area.name) {
+                                        ForEach(activeProjects) { project in
+                                            Button {
+                                                withAnimation(.snappy(duration: 0.2)) {
+                                                    model.updateSessionArea(sessionID: session.id, to: area, project: project)
+                                                }
+                                            } label: {
+                                                if area.id == session.areaID && project.id == session.projectID {
+                                                    Label("\(area.name) · \(project.name)", systemImage: "checkmark")
+                                                } else {
+                                                    Text("\(area.name) · \(project.name)")
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Button(area.name) {
+                                        withAnimation(.snappy(duration: 0.2)) {
+                                            model.updateSessionArea(sessionID: session.id, to: area, project: nil)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(session.areaName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color(hex: session.areaColorHex))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color(hex: session.areaColorHex).opacity(0.12), in: Capsule())
+
+                            if let pName = session.projectName, !pName.isEmpty {
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(Color(hex: projColor))
+                                        .frame(width: 6, height: 6)
+                                    Text(pName)
+                                        .font(.headline)
+                                        .foregroundStyle(.primary)
+                                }
+                            }
+
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("点击更改专注领域与子项目")
 
                     if session.completed {
                         HStack(spacing: 3) {
@@ -513,10 +660,86 @@ struct StatisticsView: View {
                 }
                 .monospacedDigit()
             }
+
+            // More actions
+            Menu {
+                Menu("更换记录归属") {
+                    ForEach(model.areas) { area in
+                        let activeProjects = area.projects.filter { !$0.isArchived }
+                        if !activeProjects.isEmpty {
+                            Section(area.name) {
+                                ForEach(activeProjects) { project in
+                                    Button {
+                                        withAnimation(.snappy(duration: 0.2)) {
+                                            model.updateSessionArea(sessionID: session.id, to: area, project: project)
+                                        }
+                                    } label: {
+                                        if area.id == session.areaID && project.id == session.projectID {
+                                            Label("\(area.name) · \(project.name)", systemImage: "checkmark")
+                                        } else {
+                                            Text("\(area.name) · \(project.name)")
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Button(area.name) {
+                                withAnimation(.snappy(duration: 0.2)) {
+                                    model.updateSessionArea(sessionID: session.id, to: area, project: nil)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Divider()
+
+                Button(role: .destructive) {
+                    sessionToDelete = session
+                    isShowingDeleteAlert = true
+                } label: {
+                    Label("删除该记录", systemImage: "trash")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .help("更多操作")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
+        .contextMenu {
+            Menu("更改专注领域") {
+                ForEach(model.areas) { area in
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            model.updateSessionArea(sessionID: session.id, to: area)
+                        }
+                    } label: {
+                        if area.id == session.areaID {
+                            Label(area.name, systemImage: "checkmark")
+                        } else {
+                            Text(area.name)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                sessionToDelete = session
+                isShowingDeleteAlert = true
+            } label: {
+                Label("删除该记录", systemImage: "trash")
+            }
+        }
     }
 
     private func sessionTimeString(for session: FocusSession) -> String {

@@ -384,3 +384,294 @@ private func session(
     let restoredRun = try JSONDecoder().decode(ActiveRun.self, from: JSONEncoder().encode(active))
     #expect(restoredRun.focusSegments == [segment])
 }
+
+@Test func updateSessionAreaRecalculatesSummaries() {
+    let calendar = utcCalendar()
+    let day = moment(2023, 11, 14, 0, calendar: calendar)
+    let areaA = FocusArea(name: "算法", colorHex: "#0A84FF")
+    let areaB = FocusArea(name: "写作", colorHex: "#34C759")
+
+    var s1 = session(areaID: areaA.id, startingAt: moment(2023, 11, 14, 10, calendar: calendar), minutes: 30)
+    s1.areaName = areaA.name
+    s1.areaColorHex = areaA.colorHex
+
+    var s2 = session(areaID: areaB.id, startingAt: moment(2023, 11, 14, 11, calendar: calendar), minutes: 20)
+    s2.areaName = areaB.name
+    s2.areaColorHex = areaB.colorHex
+
+    var sessions = [s1, s2]
+    var summaries = FocusStatistics.workSummaries(fromDaySessions: sessions)
+    #expect(summaries.count == 2)
+
+    // Reclassify s1 to areaB (simulating updateSessionArea)
+    s1.areaID = areaB.id
+    s1.areaName = areaB.name
+    s1.areaColorHex = areaB.colorHex
+    sessions[0] = s1
+
+    summaries = FocusStatistics.workSummaries(fromDaySessions: sessions)
+    #expect(summaries.count == 1)
+    #expect(summaries.first?.name == "写作")
+    #expect(summaries.first?.seconds == 3_000.0)
+
+    let areaSummaries = FocusStatistics.summaries(on: day, from: sessions, dayStartHour: 5, calendar: calendar)
+    #expect(areaSummaries.count == 1)
+    #expect(areaSummaries.first?.areaID == areaB.id)
+}
+
+@Test func manuallyBackfilledSessionIntegratesWithStatisticsAndMinuteBlocks() {
+    let calendar = utcCalendar()
+    let day = moment(2023, 11, 14, 0, calendar: calendar)
+    let area = FocusArea(name: "深度阅读", colorHex: "#FF9F0A")
+    let start = moment(2023, 11, 14, 14, 15, calendar: calendar)
+    let end = moment(2023, 11, 14, 15, 0, calendar: calendar)
+    let duration = end.timeIntervalSince(start)
+
+    let manualSession = FocusSession(
+        areaID: area.id,
+        areaName: area.name,
+        areaColorHex: area.colorHex,
+        startedAt: start,
+        endedAt: end,
+        focusedSeconds: duration,
+        plannedSeconds: duration,
+        completed: true,
+        restedSeconds: 0,
+        focusSegments: [TimedSegment(startedAt: start, endedAt: end)],
+        restSegments: []
+    )
+
+    let sessions = [manualSession]
+    let daySessions = FocusStatistics.sessions(on: day, from: sessions, dayStartHour: 5, calendar: calendar)
+    #expect(daySessions.count == 1)
+
+    let total = FocusStatistics.total(fromDaySessions: daySessions)
+    #expect(total == 45 * 60)
+
+    let blocks = FocusStatistics.workMinuteBlocks(
+        fromDaySessions: daySessions,
+        on: day,
+        dayStartHour: 5,
+        calendar: calendar
+    )
+    #expect(blocks.count == 1)
+    #expect(blocks.first?.minuteStart == 15.0)
+    #expect(blocks.first?.minuteEnd == 60.0)
+    #expect(blocks.first?.colorHex == "#FF9F0A")
+}
+
+@Test func areaDetailSummariesGroupByAreaAndSubProjects() {
+    let calendar = utcCalendar()
+    let researchArea = FocusArea(name: "科研", colorHex: "#BF5AF2")
+    let p1 = FocusProject(name: "实验A")
+    let p2 = FocusProject(name: "读论文")
+
+    let s1 = FocusSession(
+        areaID: researchArea.id,
+        areaName: researchArea.name,
+        areaColorHex: researchArea.colorHex,
+        projectID: p1.id,
+        projectName: p1.name,
+        startedAt: moment(2023, 11, 14, 9, calendar: calendar),
+        endedAt: moment(2023, 11, 14, 10, calendar: calendar),
+        focusedSeconds: 3600,
+        plannedSeconds: 3600,
+        completed: true
+    )
+
+    let s2 = FocusSession(
+        areaID: researchArea.id,
+        areaName: researchArea.name,
+        areaColorHex: researchArea.colorHex,
+        projectID: p1.id,
+        projectName: p1.name,
+        startedAt: moment(2023, 11, 14, 10, 30, calendar: calendar),
+        endedAt: moment(2023, 11, 14, 11, 30, calendar: calendar),
+        focusedSeconds: 3600,
+        plannedSeconds: 3600,
+        completed: true
+    )
+
+    let s3 = FocusSession(
+        areaID: researchArea.id,
+        areaName: researchArea.name,
+        areaColorHex: researchArea.colorHex,
+        projectID: p2.id,
+        projectName: p2.name,
+        startedAt: moment(2023, 11, 14, 14, calendar: calendar),
+        endedAt: moment(2023, 11, 14, 15, calendar: calendar),
+        focusedSeconds: 3600,
+        plannedSeconds: 3600,
+        completed: true
+    )
+
+    let details = FocusStatistics.areaDetailSummaries(fromDaySessions: [s1, s2, s3])
+    #expect(details.count == 1)
+    let researchDetail = details[0]
+    #expect(researchDetail.areaName == "科研")
+    #expect(researchDetail.totalFocusedSeconds == 10800)
+    #expect(researchDetail.projectSummaries.count == 2)
+    #expect(researchDetail.projectSummaries[0].projectName == "实验A")
+    #expect(researchDetail.projectSummaries[0].focusedSeconds == 7200)
+    #expect(researchDetail.projectSummaries[1].projectName == "读论文")
+    #expect(researchDetail.projectSummaries[1].focusedSeconds == 3600)
+}
+
+@Test func legacyAreaAndSessionJsonBackwardCompatibility() throws {
+    let legacyAreaJson = """
+    {
+        "id": "E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+        "name": "旧领域",
+        "colorHex": "#0A84FF"
+    }
+    """
+    let decoder = JSONDecoder()
+    let area = try decoder.decode(FocusArea.self, from: legacyAreaJson.data(using: .utf8)!)
+    #expect(area.name == "旧领域")
+    #expect(area.projects.isEmpty)
+
+    let legacySessionJson = """
+    {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "areaID": "E621E1F8-C36C-495A-93FC-0C247A3E6E5F",
+        "areaName": "旧领域",
+        "areaColorHex": "#0A84FF",
+        "startedAt": 1700000000,
+        "endedAt": 1700003600,
+        "focusedSeconds": 3600,
+        "plannedSeconds": 3600,
+        "completed": true
+    }
+    """
+    let session = try decoder.decode(FocusSession.self, from: legacySessionJson.data(using: .utf8)!)
+    #expect(session.areaName == "旧领域")
+    #expect(session.projectID == nil)
+    #expect(session.projectName == nil)
+}
+
+@Test func projectColorFallbackAndEncoding() throws {
+    let legacyProjectJson = """
+    {
+        "id": "A1B2C3D4-E5F6-7890-ABCD-EF1234567890",
+        "name": "旧项目",
+        "isArchived": false
+    }
+    """
+    let decoder = JSONDecoder()
+    let project = try decoder.decode(FocusProject.self, from: legacyProjectJson.data(using: .utf8)!)
+    #expect(project.name == "旧项目")
+    #expect(project.colorHex == "#0A84FF")
+
+    let custom = FocusProject(name: "新项目", colorHex: "#30D158")
+    let encoded = try JSONEncoder().encode(custom)
+    let reloaded = try decoder.decode(FocusProject.self, from: encoded)
+    #expect(reloaded.colorHex == "#30D158")
+
+    let defaultPicked = AreaPalette.defaultProjectColor(index: 0, areaColorHex: AreaPalette.colors[0])
+    #expect(defaultPicked != AreaPalette.colors[0])
+}
+
+@Test func projectWorkSummariesAndDetailedMinuteBlocks() {
+    let calendar = utcCalendar()
+    let day = moment(2023, 11, 14, 0, calendar: calendar)
+    let p1 = FocusProject(name: "实验V", colorHex: "#30D158")
+    let p2 = FocusProject(name: "机器人O", colorHex: "#64D2FF")
+    let area = FocusArea(name: "科研", colorHex: "#BF5AF2", projects: [p1, p2])
+
+    let s1 = FocusSession(
+        areaID: area.id,
+        areaName: area.name,
+        areaColorHex: area.colorHex,
+        projectID: p1.id,
+        projectName: p1.name,
+        projectColorHex: p1.colorHex,
+        startedAt: moment(2023, 11, 14, 9, 0, calendar: calendar),
+        endedAt: moment(2023, 11, 14, 9, 30, calendar: calendar),
+        focusedSeconds: 1800,
+        plannedSeconds: 1800,
+        completed: true,
+        restedSeconds: 300,
+        focusSegments: [TimedSegment(startedAt: moment(2023, 11, 14, 9, 0, calendar: calendar), endedAt: moment(2023, 11, 14, 9, 30, calendar: calendar))],
+        restSegments: [TimedSegment(startedAt: moment(2023, 11, 14, 9, 30, calendar: calendar), endedAt: moment(2023, 11, 14, 9, 35, calendar: calendar))]
+    )
+
+    let s2 = FocusSession(
+        areaID: area.id,
+        areaName: area.name,
+        areaColorHex: area.colorHex,
+        projectID: p2.id,
+        projectName: p2.name,
+        projectColorHex: p2.colorHex,
+        startedAt: moment(2023, 11, 14, 10, 0, calendar: calendar),
+        endedAt: moment(2023, 11, 14, 10, 40, calendar: calendar),
+        focusedSeconds: 2400,
+        plannedSeconds: 2400,
+        completed: true,
+        restedSeconds: 0,
+        focusSegments: [TimedSegment(startedAt: moment(2023, 11, 14, 10, 0, calendar: calendar), endedAt: moment(2023, 11, 14, 10, 40, calendar: calendar))]
+    )
+
+    let sessions = [s1, s2]
+    let projectSummaries = FocusStatistics.projectWorkSummaries(fromDaySessions: sessions, areas: [area])
+    #expect(projectSummaries.count == 3) // 2 projects + 1 rest
+    #expect(projectSummaries.first(where: { $0.name.contains("实验V") })?.colorHex == "#30D158")
+    #expect(projectSummaries.first(where: { $0.name.contains("实验V") })?.seconds == 1800)
+    #expect(projectSummaries.first(where: { $0.name.contains("机器人O") })?.colorHex == "#64D2FF")
+    #expect(projectSummaries.first(where: { $0.name.contains("机器人O") })?.seconds == 2400)
+    #expect(projectSummaries.first(where: { $0.name == "休息" })?.seconds == 300)
+
+    // Check minute blocks in detailed mode vs overview mode
+    let overviewBlocks = FocusStatistics.workMinuteBlocks(
+        fromDaySessions: sessions,
+        on: day,
+        dayStartHour: 5,
+        calendar: calendar,
+        granularity: .overview,
+        areas: [area]
+    )
+    let s1OverviewBlock = overviewBlocks.first(where: { $0.minuteStart == 0 && $0.minuteEnd == 30 })
+    #expect(s1OverviewBlock?.colorHex == "#BF5AF2") // Area color
+    #expect(s1OverviewBlock?.categoryID == "\(area.id.uuidString)-\(area.name)-\(area.colorHex)")
+
+    let detailedBlocks = FocusStatistics.workMinuteBlocks(
+        fromDaySessions: sessions,
+        on: day,
+        dayStartHour: 5,
+        calendar: calendar,
+        granularity: .detailed,
+        areas: [area]
+    )
+    let s1DetailedBlock = detailedBlocks.first(where: { $0.minuteStart == 0 && $0.minuteEnd == 30 })
+    #expect(s1DetailedBlock?.colorHex == "#30D158") // Project color
+    #expect(s1DetailedBlock?.categoryID == p1.id.uuidString)
+
+    let s2DetailedBlock = detailedBlocks.first(where: { $0.minuteStart == 0 && $0.minuteEnd == 40 })
+    #expect(s2DetailedBlock?.colorHex == "#64D2FF")
+    #expect(s2DetailedBlock?.categoryID == p2.id.uuidString)
+}
+
+@Test func appDataDurationPresetsSerialization() throws {
+    let legacyJson = """
+    {
+        "areas": [],
+        "sessions": [],
+        "focusMinutes": 45,
+        "restMinutes": 15
+    }
+    """
+    let decoder = JSONDecoder()
+    let loaded = try decoder.decode(AppData.self, from: legacyJson.data(using: .utf8)!)
+    #expect(loaded.focusMinutePresets == [25, 45, 50, 60, 90])
+    #expect(loaded.restMinutePresets == [5, 10, 15, 20])
+
+    var customData = loaded
+    customData.focusMinutePresets = [30, 45, 60, 120]
+    customData.restMinutePresets = [5, 8, 12]
+
+    let encoded = try JSONEncoder().encode(customData)
+    let reloaded = try decoder.decode(AppData.self, from: encoded)
+    #expect(reloaded.focusMinutePresets == [30, 45, 60, 120])
+    #expect(reloaded.restMinutePresets == [5, 8, 12])
+}
+
+
