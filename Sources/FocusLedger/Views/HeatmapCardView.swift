@@ -83,9 +83,6 @@ struct HeatmapCardView: View {
                         }
                     }
 
-                    Text("覆盖 1 月 1 日至 12 月 31 日全景 · 分级按 0h、2h、4h、6h、8h 递进 · 点击方格联动查看")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
 
                 Spacer()
@@ -165,9 +162,10 @@ struct HeatmapCardView: View {
                                     Text(month)
                                         .font(.system(size: 9.5, weight: .bold))
                                         .foregroundStyle(.primary.opacity(0.85))
-                                        .frame(height: 14, alignment: .leading)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                        .frame(width: 12, height: 14, alignment: .leading)
                                 } else {
-                                    Color.clear.frame(height: 14)
+                                    Color.clear.frame(width: 12, height: 14)
                                 }
 
                                 // 7 Days in Week
@@ -179,6 +177,7 @@ struct HeatmapCardView: View {
                                     )
                                 }
                             }
+                            .frame(width: 12, alignment: .leading)
                             .id(containsToday ? "todayWeek" : "week-\(week.id)")
                         }
                     }

@@ -38,7 +38,7 @@ private struct LedgerSidebar: View {
     var body: some View {
         List(selection: $navigation.selectedPage) {
             row("计时", image: "timer", color: .brand, page: .timer)
-            row("每日统计", image: "chart.bar.xaxis", color: .purple, page: .statistics)
+            row("统计", image: "chart.bar.xaxis", color: .purple, page: .statistics)
             row("领域", image: "square.grid.2x2", color: .orange, page: .areas)
         }
         .navigationSplitViewColumnWidth(min: 180, ideal: 200)

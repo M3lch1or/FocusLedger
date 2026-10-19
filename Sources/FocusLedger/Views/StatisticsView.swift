@@ -166,7 +166,7 @@ struct StatisticsView: View {
     private var headerSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
-                Text("每日统计")
+                Text("统计")
                     .font(.largeTitle.bold())
                 if isToday {
                     Text("今日")
@@ -222,6 +222,21 @@ struct StatisticsView: View {
 
     // MARK: - Metric Cards Deck
     private func metricsSection(_ stats: DayStats) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 14) {
+                metricCards(stats)
+                    .frame(minWidth: 155)
+            }
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 2),
+                spacing: 14
+            ) {
+                metricCards(stats)
+            }
+        }
+    }
+
+    private func metricCards(_ stats: DayStats) -> some View {
         let focusEfficiency: String? = stats.workSeconds > 0
             ? "\(Int((stats.focusSeconds / stats.workSeconds * 100).rounded()))%"
             : nil
@@ -229,10 +244,7 @@ struct StatisticsView: View {
         let completedCount = stats.sessions.filter(\.completed).count
         let avgFocusMins = stats.sessions.isEmpty ? 0 : Int((stats.focusSeconds / Double(stats.sessions.count) / 60).rounded())
 
-        return LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 155), spacing: 14)],
-            spacing: 14
-        ) {
+        return Group {
             MetricCard(
                 title: "工作周期",
                 value: durationText(stats.workSeconds),

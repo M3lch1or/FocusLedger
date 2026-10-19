@@ -342,7 +342,7 @@ struct AreasView: View {
                 let seconds = model.sessions.filter { $0.areaID == area.id }.reduce(0) { $0 + $1.focusedSeconds }
                 let durText = seconds > 0 ? DurationText.readable(seconds) : "0 分钟"
                 if count > 0 {
-                    Text("确定要删除领域“\(area.name)”吗？\n\n【防范性保留说明】\n删除仅将其从未来的计时选择列表中移除。您过去在该领域投入的全部专注时间（共 \(count) 次，累计 \(durText)）将永久完整保留，并在下方的「投入时间预览」与「每日统计」中继续永久记录与展示。")
+                    Text("确定要删除领域“\(area.name)”吗？\n\n【防范性保留说明】\n删除仅将其从未来的计时选择列表中移除。您过去在该领域投入的全部专注时间（共 \(count) 次，累计 \(durText)）将永久完整保留，并在下方的「投入时间预览」与「统计」中继续永久记录与展示。")
                 } else {
                     Text("确定要删除领域“\(area.name)”吗？该领域尚未产生专注记录，删除后将直接移除。")
                 }

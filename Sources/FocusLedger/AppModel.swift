@@ -15,7 +15,7 @@ final class AppModel: ObservableObject {
         var title: String {
             switch self {
             case .timer: return "计时"
-            case .statistics: return "每日统计"
+            case .statistics: return "统计"
             case .areas: return "领域"
             }
         }
