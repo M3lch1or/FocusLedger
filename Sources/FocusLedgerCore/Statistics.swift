@@ -522,6 +522,385 @@ public enum FocusStatistics {
             )
         }.sorted { $0.totalFocusedSeconds > $1.totalFocusedSeconds }
     }
+
+    // MARK: - Contribution Heatmap
+
+    /// Maps focus seconds to an activity level matching 0h, 2h, 4h, 6h, 8h thresholds:
+    /// - Level 0: 0h (0s)
+    /// - Level 1: 0h ~ 2h (< 7200s)
+    /// - Level 2: 2h ~ 4h (7200s ..< 14400s)
+    /// - Level 3: 4h ~ 6h (14400s ..< 21600s)
+    /// - Level 4: 6h ~ 8h (21600s ..< 28800s)
+    /// - Level 5: 8h+ (>= 28800s)
+    public static func heatmapLevel(for seconds: TimeInterval) -> Int {
+        if seconds <= 0 { return 0 }
+        if seconds < 7200 { return 1 }  // < 2h
+        if seconds < 14400 { return 2 } // 2h ~ 4h
+        if seconds < 21600 { return 3 } // 4h ~ 6h
+        if seconds < 28800 { return 4 } // 6h ~ 8h
+        return 5                       // 8h+
+    }
+
+    /// Computes contribution heatmap grid data and habit streaks across recent weeks (default 52 weeks = 1 full year).
+    public static func heatmapData(
+        from sessions: [FocusSession],
+        endingOn referenceDate: Date = Date(),
+        weeksCount: Int = 52,
+        dayStartHour: Int,
+        calendar: Calendar = .current
+    ) -> HeatmapData {
+        let targetEndLedgerDay = ledgerDay(of: referenceDate, dayStartHour: dayStartHour, calendar: calendar)
+
+        // 1. Group sessions by ledger day
+        var dailyFocusMap: [Date: TimeInterval] = [:]
+        var dailyCountMap: [Date: Int] = [:]
+        for session in sessions {
+            let sDay = ledgerDay(of: session.startedAt, dayStartHour: dayStartHour, calendar: calendar)
+            dailyFocusMap[sDay, default: 0] += session.focusedSeconds
+            dailyCountMap[sDay, default: 0] += 1
+        }
+
+        // 2. Align to calendar weeks (Monday = 0 ... Sunday = 6)
+        let weekday = calendar.component(.weekday, from: targetEndLedgerDay)
+        let weekdayIndex = (weekday + 5) % 7
+        let endMonday = calendar.date(byAdding: .day, value: -weekdayIndex, to: targetEndLedgerDay) ?? targetEndLedgerDay
+        let startMonday = calendar.date(byAdding: .day, value: -(weeksCount - 1) * 7, to: endMonday) ?? endMonday
+
+        var weeks: [HeatmapWeek] = []
+        var totalPastDays = 0
+        var activeDays = 0
+        var windowTotalFocusSeconds: TimeInterval = 0
+        var lastSeenMonth = -1
+
+        for w in 0..<weeksCount {
+            guard let weekMonday = calendar.date(byAdding: .day, value: w * 7, to: startMonday) else { continue }
+            var days: [HeatmapDay] = []
+            var monthForLabel: String? = nil
+
+            for d in 0..<7 {
+                guard let dayDate = calendar.date(byAdding: .day, value: d, to: weekMonday) else { continue }
+                let isFuture = dayDate > targetEndLedgerDay
+                let focusSec = isFuture ? 0 : (dailyFocusMap[dayDate] ?? 0)
+                let count = isFuture ? 0 : (dailyCountMap[dayDate] ?? 0)
+                let level = isFuture ? 0 : heatmapLevel(for: focusSec)
+
+                if !isFuture {
+                    totalPastDays += 1
+                    if focusSec > 0 {
+                        activeDays += 1
+                        windowTotalFocusSeconds += focusSec
+                    }
+                }
+
+                let currentMonth = calendar.component(.month, from: dayDate)
+                let dayOfMonth = calendar.component(.day, from: dayDate)
+
+                if (dayOfMonth == 1 || (w == 0 && d == 0)) && currentMonth != lastSeenMonth {
+                    monthForLabel = "\(currentMonth)月"
+                    lastSeenMonth = currentMonth
+                }
+
+                days.append(
+                    HeatmapDay(
+                        date: dayDate,
+                        totalFocusSeconds: focusSec,
+                        sessionCount: count,
+                        level: level,
+                        weekdayIndex: d,
+                        isFuture: isFuture
+                    )
+                )
+            }
+
+            weeks.append(HeatmapWeek(weekIndex: w, days: days, monthLabel: monthForLabel))
+        }
+
+        // 3. Compute streaks (current & longest) across all session history
+        let allActiveDays = dailyFocusMap
+            .filter { $0.value > 0 }
+            .keys
+            .sorted()
+
+        var longestStreak = 0
+        var currentStreak = 0
+
+        if !allActiveDays.isEmpty {
+            var streak = 1
+            longestStreak = 1
+            for i in 1..<allActiveDays.count {
+                let prev = allActiveDays[i - 1]
+                let curr = allActiveDays[i]
+                let diff = calendar.dateComponents([.day], from: prev, to: curr).day ?? 0
+                if diff == 1 {
+                    streak += 1
+                    longestStreak = max(longestStreak, streak)
+                } else if diff > 1 {
+                    streak = 1
+                }
+            }
+
+            let todayHasFocus = (dailyFocusMap[targetEndLedgerDay] ?? 0) > 0
+            let yesterday = calendar.date(byAdding: .day, value: -1, to: targetEndLedgerDay) ?? targetEndLedgerDay
+            let yesterdayHasFocus = (dailyFocusMap[yesterday] ?? 0) > 0
+
+            if todayHasFocus {
+                var cursor = targetEndLedgerDay
+                while (dailyFocusMap[cursor] ?? 0) > 0 {
+                    currentStreak += 1
+                    guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+                    cursor = prev
+                }
+            } else if yesterdayHasFocus {
+                var cursor = yesterday
+                while (dailyFocusMap[cursor] ?? 0) > 0 {
+                    currentStreak += 1
+                    guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+                    cursor = prev
+                }
+            }
+        }
+
+        return HeatmapData(
+            weeks: weeks,
+            totalDays: totalPastDays,
+            activeDays: activeDays,
+            totalFocusSeconds: windowTotalFocusSeconds,
+            currentStreak: currentStreak,
+            longestStreak: longestStreak
+        )
+    }
+
+    /// Computes contribution heatmap grid data for a specific full calendar year (from Jan 1 to Dec 31).
+    public static func calendarYearHeatmapData(
+        from sessions: [FocusSession],
+        year: Int,
+        dayStartHour: Int,
+        today: Date = Date(),
+        calendar: Calendar = .current
+    ) -> HeatmapData {
+        let todayLedgerDay = ledgerDay(of: today, dayStartHour: dayStartHour, calendar: calendar)
+
+        // 1. Group sessions by ledger day
+        var dailyFocusMap: [Date: TimeInterval] = [:]
+        var dailyCountMap: [Date: Int] = [:]
+        for session in sessions {
+            let sDay = ledgerDay(of: session.startedAt, dayStartHour: dayStartHour, calendar: calendar)
+            dailyFocusMap[sDay, default: 0] += session.focusedSeconds
+            dailyCountMap[sDay, default: 0] += 1
+        }
+
+        // 2. January 1 and December 31 bounds
+        var jan1Comps = DateComponents()
+        jan1Comps.year = year
+        jan1Comps.month = 1
+        jan1Comps.day = 1
+        let jan1 = calendar.date(from: jan1Comps) ?? Date()
+
+        var dec31Comps = DateComponents()
+        dec31Comps.year = year
+        dec31Comps.month = 12
+        dec31Comps.day = 31
+        let dec31 = calendar.date(from: dec31Comps) ?? jan1
+
+        // Weekday index (0 = Monday, ..., 6 = Sunday)
+        let jan1Weekday = calendar.component(.weekday, from: jan1)
+        let jan1WeekdayIndex = (jan1Weekday + 5) % 7
+        let startMonday = calendar.date(byAdding: .day, value: -jan1WeekdayIndex, to: jan1) ?? jan1
+
+        let dec31Weekday = calendar.component(.weekday, from: dec31)
+        let dec31WeekdayIndex = (dec31Weekday + 5) % 7
+        let endSunday = calendar.date(byAdding: .day, value: (6 - dec31WeekdayIndex), to: dec31) ?? dec31
+
+        let totalDaysBetween = (calendar.dateComponents([.day], from: startMonday, to: endSunday).day ?? 0) + 1
+        let weeksCount = max(1, totalDaysBetween / 7)
+
+        var weeks: [HeatmapWeek] = []
+        var totalPastDays = 0
+        var activeDays = 0
+        var yearTotalFocusSeconds: TimeInterval = 0
+        var markedMonths: Set<Int> = []
+
+        for w in 0..<weeksCount {
+            guard let weekMonday = calendar.date(byAdding: .day, value: w * 7, to: startMonday) else { continue }
+            var days: [HeatmapDay] = []
+            var monthForLabel: String? = nil
+
+            for d in 0..<7 {
+                guard let dayDate = calendar.date(byAdding: .day, value: d, to: weekMonday) else { continue }
+                let dayYear = calendar.component(.year, from: dayDate)
+                let dayMonth = calendar.component(.month, from: dayDate)
+                let dayOfMonth = calendar.component(.day, from: dayDate)
+
+                let isOutOfYear = (dayYear != year)
+                let isFuture = !isOutOfYear && (dayDate > todayLedgerDay)
+                let focusSec = (isOutOfYear || isFuture) ? 0 : (dailyFocusMap[dayDate] ?? 0)
+                let count = (isOutOfYear || isFuture) ? 0 : (dailyCountMap[dayDate] ?? 0)
+                let level = (isOutOfYear || isFuture) ? 0 : heatmapLevel(for: focusSec)
+
+                if !isOutOfYear && !isFuture {
+                    totalPastDays += 1
+                    if focusSec > 0 {
+                        activeDays += 1
+                        yearTotalFocusSeconds += focusSec
+                    }
+                }
+
+                // If day 1 of month occurs in this week and belongs to this year, label it
+                if !isOutOfYear && dayOfMonth == 1 && !markedMonths.contains(dayMonth) {
+                    monthForLabel = "\(dayMonth)月"
+                    markedMonths.insert(dayMonth)
+                }
+
+                days.append(
+                    HeatmapDay(
+                        date: dayDate,
+                        totalFocusSeconds: focusSec,
+                        sessionCount: count,
+                        level: level,
+                        weekdayIndex: d,
+                        isFuture: isFuture,
+                        isOutOfYear: isOutOfYear
+                    )
+                )
+            }
+
+            // Fallback for week 0: if Jan 1 is in week 0 and hasn't been labeled yet
+            if w == 0 && monthForLabel == nil && !markedMonths.contains(1) {
+                monthForLabel = "1月"
+                markedMonths.insert(1)
+            }
+
+            weeks.append(HeatmapWeek(weekIndex: w, days: days, monthLabel: monthForLabel))
+        }
+
+        // 3. Streaks calculation
+        let allActiveDays = dailyFocusMap
+            .filter { $0.value > 0 }
+            .keys
+            .sorted()
+
+        var longestStreak = 0
+        var currentStreak = 0
+
+        if !allActiveDays.isEmpty {
+            var streak = 1
+            longestStreak = 1
+            for i in 1..<allActiveDays.count {
+                let prev = allActiveDays[i - 1]
+                let curr = allActiveDays[i]
+                let diff = calendar.dateComponents([.day], from: prev, to: curr).day ?? 0
+                if diff == 1 {
+                    streak += 1
+                    longestStreak = max(longestStreak, streak)
+                } else if diff > 1 {
+                    streak = 1
+                }
+            }
+
+            let todayHasFocus = (dailyFocusMap[todayLedgerDay] ?? 0) > 0
+            let yesterday = calendar.date(byAdding: .day, value: -1, to: todayLedgerDay) ?? todayLedgerDay
+            let yesterdayHasFocus = (dailyFocusMap[yesterday] ?? 0) > 0
+
+            if todayHasFocus {
+                var cursor = todayLedgerDay
+                while (dailyFocusMap[cursor] ?? 0) > 0 {
+                    currentStreak += 1
+                    guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+                    cursor = prev
+                }
+            } else if yesterdayHasFocus {
+                var cursor = yesterday
+                while (dailyFocusMap[cursor] ?? 0) > 0 {
+                    currentStreak += 1
+                    guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+                    cursor = prev
+                }
+            }
+        }
+
+        return HeatmapData(
+            weeks: weeks,
+            totalDays: totalPastDays,
+            activeDays: activeDays,
+            totalFocusSeconds: yearTotalFocusSeconds,
+            currentStreak: currentStreak,
+            longestStreak: longestStreak
+        )
+    }
+}
+
+// MARK: - Contribution Heatmap Models
+
+public struct HeatmapDay: Identifiable, Equatable, Sendable {
+    public var id: Date { date }
+    public let date: Date
+    public let totalFocusSeconds: TimeInterval
+    public let sessionCount: Int
+    public let level: Int
+    public let weekdayIndex: Int // 0 (Mon) ... 6 (Sun)
+    public let isFuture: Bool
+    public let isOutOfYear: Bool
+
+    public init(
+        date: Date,
+        totalFocusSeconds: TimeInterval,
+        sessionCount: Int,
+        level: Int,
+        weekdayIndex: Int,
+        isFuture: Bool = false,
+        isOutOfYear: Bool = false
+    ) {
+        self.date = date
+        self.totalFocusSeconds = totalFocusSeconds
+        self.sessionCount = sessionCount
+        self.level = level
+        self.weekdayIndex = weekdayIndex
+        self.isFuture = isFuture
+        self.isOutOfYear = isOutOfYear
+    }
+}
+
+public struct HeatmapWeek: Identifiable, Equatable, Sendable {
+    public var id: Int { weekIndex }
+    public let weekIndex: Int
+    public let days: [HeatmapDay]
+    public let monthLabel: String?
+
+    public init(weekIndex: Int, days: [HeatmapDay], monthLabel: String? = nil) {
+        self.weekIndex = weekIndex
+        self.days = days
+        self.monthLabel = monthLabel
+    }
+}
+
+public struct HeatmapData: Equatable, Sendable {
+    public let weeks: [HeatmapWeek]
+    public let totalDays: Int
+    public let activeDays: Int
+    public let totalFocusSeconds: TimeInterval
+    public let currentStreak: Int
+    public let longestStreak: Int
+
+    public var completionRatePercent: Int {
+        guard totalDays > 0 else { return 0 }
+        return Int((Double(activeDays) / Double(totalDays) * 100).rounded())
+    }
+
+    public init(
+        weeks: [HeatmapWeek],
+        totalDays: Int,
+        activeDays: Int,
+        totalFocusSeconds: TimeInterval,
+        currentStreak: Int,
+        longestStreak: Int
+    ) {
+        self.weeks = weeks
+        self.totalDays = totalDays
+        self.activeDays = activeDays
+        self.totalFocusSeconds = totalFocusSeconds
+        self.currentStreak = currentStreak
+        self.longestStreak = longestStreak
+    }
 }
 
 public enum DurationText {

@@ -674,4 +674,100 @@ private func session(
     #expect(reloaded.restMinutePresets == [5, 8, 12])
 }
 
+@Test func heatmapLevelMapping() {
+    #expect(FocusStatistics.heatmapLevel(for: 0) == 0)
+    #expect(FocusStatistics.heatmapLevel(for: -10) == 0)
+    #expect(FocusStatistics.heatmapLevel(for: 1) == 1) // 1s
+    #expect(FocusStatistics.heatmapLevel(for: 7199) == 1) // < 2h
+    #expect(FocusStatistics.heatmapLevel(for: 7200) == 2) // 2h
+    #expect(FocusStatistics.heatmapLevel(for: 14399) == 2) // < 4h
+    #expect(FocusStatistics.heatmapLevel(for: 14400) == 3) // 4h
+    #expect(FocusStatistics.heatmapLevel(for: 21599) == 3) // < 6h
+    #expect(FocusStatistics.heatmapLevel(for: 21600) == 4) // 6h
+    #expect(FocusStatistics.heatmapLevel(for: 28799) == 4) // < 8h
+    #expect(FocusStatistics.heatmapLevel(for: 28800) == 5) // 8h
+    #expect(FocusStatistics.heatmapLevel(for: 36000) == 5) // > 8h
+}
+
+@Test func heatmapDataGenerationAndStreaks() {
+    let calendar = utcCalendar()
+    let areaID = UUID()
+    // Reference date: 2026-10-18 (Sunday)
+    let refDate = moment(2026, 10, 18, 12, calendar: calendar)
+
+    // Consecutive sessions on 2026-10-16, 2026-10-17, 2026-10-18
+    let s1 = session(areaID: areaID, startingAt: moment(2026, 10, 16, 10, calendar: calendar), minutes: 45)
+    let s2 = session(areaID: areaID, startingAt: moment(2026, 10, 17, 14, calendar: calendar), minutes: 90)
+    let s3 = session(areaID: areaID, startingAt: moment(2026, 10, 18, 9, calendar: calendar), minutes: 130)
+
+    // Earlier streak on 2026-09-01, 2026-09-02, 2026-09-03, 2026-09-04 (4 days)
+    let oldSessions = (1...4).map { day in
+        session(areaID: areaID, startingAt: moment(2026, 9, day, 10, calendar: calendar), minutes: 60)
+    }
+
+    let allSessions = [s1, s2, s3] + oldSessions
+
+    let data = FocusStatistics.heatmapData(
+        from: allSessions,
+        endingOn: refDate,
+        weeksCount: 12,
+        dayStartHour: 4,
+        calendar: calendar
+    )
+
+    #expect(data.weeks.count == 12)
+    #expect(data.weeks.allSatisfy { $0.days.count == 7 })
+    #expect(data.currentStreak == 3)
+    #expect(data.longestStreak == 4)
+    #expect(data.activeDays == 7)
+
+    // Last week contains 2026-10-18 (Sunday, index 6)
+    let lastWeek = data.weeks.last!
+    let sundayDay = lastWeek.days[6]
+    #expect(sundayDay.weekdayIndex == 6)
+    #expect(sundayDay.level == 2) // 130 mins = 7800s, in 2h~4h range -> level 2
+    #expect(sundayDay.totalFocusSeconds == 130 * 60)
+    #expect(sundayDay.sessionCount == 1)
+}
+
+@Test func calendarYear2026HeatmapFromJanToDec() {
+    let calendar = utcCalendar()
+    let areaID = UUID()
+    let today = moment(2026, 10, 18, 12, calendar: calendar)
+
+    let s1 = session(areaID: areaID, startingAt: moment(2026, 1, 1, 10, calendar: calendar), minutes: 150) // 2.5h -> level 2
+    let s2 = session(areaID: areaID, startingAt: moment(2026, 5, 20, 14, calendar: calendar), minutes: 300) // 5h -> level 3
+    let s3 = session(areaID: areaID, startingAt: moment(2026, 10, 18, 9, calendar: calendar), minutes: 500) // 8.3h -> level 5
+
+    let yearData = FocusStatistics.calendarYearHeatmapData(
+        from: [s1, s2, s3],
+        year: 2026,
+        dayStartHour: 4,
+        today: today,
+        calendar: calendar
+    )
+
+    #expect(yearData.weeks.count == 53)
+    #expect(yearData.activeDays == 3)
+
+    // First week: 2026-01-01 is Thursday (index 3). Mon(0), Tue(1), Wed(2) must be out of year.
+    let firstWeek = yearData.weeks.first!
+    #expect(firstWeek.monthLabel == "1月")
+    #expect(firstWeek.days[0].isOutOfYear == true) // Dec 29
+    #expect(firstWeek.days[1].isOutOfYear == true) // Dec 30
+    #expect(firstWeek.days[2].isOutOfYear == true) // Dec 31
+    #expect(firstWeek.days[3].isOutOfYear == false) // Jan 1
+    #expect(firstWeek.days[3].level == 2) // 150m in 2h~4h -> level 2
+
+    // Last week: 2026-12-31 is Thursday (index 3). Fri(4), Sat(5), Sun(6) must be out of year.
+    let lastWeek = yearData.weeks.last!
+    #expect(lastWeek.days[3].isOutOfYear == false) // Dec 31
+    #expect(lastWeek.days[3].isFuture == true) // Future date relative to today (Oct 18)
+    #expect(lastWeek.days[4].isOutOfYear == true) // Jan 1, 2027
+    #expect(lastWeek.days[5].isOutOfYear == true)
+    #expect(lastWeek.days[6].isOutOfYear == true)
+}
+
+
+
 

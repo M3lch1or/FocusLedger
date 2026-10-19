@@ -98,6 +98,8 @@ struct StatisticsView: View {
 
                     metricsSection(stats)
 
+                    HeatmapCardView()
+
                     if stats.summaries.isEmpty {
                         emptyStateView
                     } else {
