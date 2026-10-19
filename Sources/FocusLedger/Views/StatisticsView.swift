@@ -115,13 +115,9 @@ struct StatisticsView: View {
 
                     HeatmapCardView()
 
-                    metricsSection(stats)
+                    workDistributionSection(stats)
 
-                    if stats.summaries.isEmpty {
-                        emptyStateView
-                    } else {
-                        areaShareSection(stats)
-                        hourlySection(stats)
+                    if !stats.summaries.isEmpty {
                         sessionsSection(stats)
                             .id("sessions")
                     }
@@ -203,46 +199,31 @@ struct StatisticsView: View {
         }
     }
 
-    // MARK: - Metric Cards Deck
+    // MARK: - Daily Metrics
     private func metricsSection(_ stats: DayStats) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 14) {
-                metricCards(stats)
-                    .frame(minWidth: 155)
-            }
-            LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 2),
-                spacing: 14
-            ) {
-                metricCards(stats)
-            }
-        }
-    }
-
-    private func metricCards(_ stats: DayStats) -> some View {
-        return Group {
-            MetricCard(
+        FlowLayout(spacing: 12) {
+            MetricPill(
                 title: "工作时间",
                 value: durationText(stats.workSeconds),
                 icon: "hourglass",
                 accentColor: Color.brand
             )
 
-            MetricCard(
+            MetricPill(
                 title: "专注时间",
                 value: durationText(stats.focusSeconds),
                 icon: "brain.head.profile",
                 accentColor: .indigo
             )
 
-            MetricCard(
+            MetricPill(
                 title: "休息时间",
                 value: durationText(stats.restSeconds),
                 icon: "cup.and.saucer.fill",
                 accentColor: .green
             )
 
-            MetricCard(
+            MetricPill(
                 title: "专注轮次",
                 value: "\(stats.sessions.count) 轮",
                 icon: "checkmark.seal.fill",
@@ -285,11 +266,11 @@ struct StatisticsView: View {
         .padding(.vertical, 24)
     }
 
-    // MARK: - Area Share Section
-    private func areaShareSection(_ stats: DayStats) -> some View {
+    // MARK: - Work Distribution
+    private func workDistributionSection(_ stats: DayStats) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center) {
-                Label("领域分布与占比", systemImage: "chart.pie.fill")
+                Label("工作分布", systemImage: "chart.pie.fill")
                     .font(.title2.bold())
 
                 Spacer()
@@ -304,97 +285,41 @@ struct StatisticsView: View {
 
             }
 
-            HStack(spacing: 32) {
-                // Donut Chart
-                ZStack {
-                    Chart(stats.summaries) { summary in
-                        SectorMark(
-                            angle: .value("工作时长", summary.seconds),
-                            innerRadius: .ratio(0.64),
-                            angularInset: 2.0
-                        )
-                        .foregroundStyle(Color(hex: summary.colorHex))
-                        .cornerRadius(4)
-                    }
-                    .frame(width: 196, height: 196)
+            VStack(alignment: .leading, spacing: 20) {
+                metricsSection(stats)
 
-                    VStack(spacing: 3) {
-                        Text(DurationText.readable(stats.workSeconds))
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .multilineTextAlignment(.center)
-                        Text(chartGranularity == .detailed ? "细分统计" : "总工作时间")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 10)
-                }
+                if stats.summaries.isEmpty {
+                    emptyStateView
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 24) {
+                            areaShareContent(stats)
+                                .frame(minWidth: 430, idealWidth: 430, maxWidth: .infinity)
 
-                // Progress Bars List
-                VStack(spacing: 12) {
-                    ForEach(stats.summaries) { summary in
-                        let percent = sharePercent(of: summary, total: stats.workSeconds)
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(Color(hex: summary.colorHex))
-                                    .frame(width: 8, height: 8)
-                                Text(summary.name)
-                                    .font(.callout.weight(.medium))
-                                Spacer()
-                                Text(DurationText.readable(summary.seconds))
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                Text("\(percent)%")
-                                    .font(.callout.monospacedDigit().weight(.semibold))
-                                    .frame(minWidth: 42, alignment: .trailing)
-                            }
+                            Divider()
+                                .frame(height: 230)
 
-                            // Visual bar
-                            GeometryReader { geo in
-                                ZStack(alignment: .leading) {
-                                    Capsule()
-                                        .fill(Color.primary.opacity(0.06))
-                                        .frame(height: 5)
-                                    Capsule()
-                                        .fill(Color(hex: summary.colorHex))
-                                        .frame(
-                                            width: max(4, geo.size.width * CGFloat(percent) / 100),
-                                            height: 5
-                                        )
-                                }
-                            }
-                            .frame(height: 5)
+                            hourlyChart(stats)
+                                .frame(minWidth: 360, idealWidth: 360, maxWidth: .infinity)
+                        }
 
-                            // Sub-projects breakdown for this category (when in overview mode)
-                            if chartGranularity == .overview,
-                               let detail = stats.detailSummaries.first(where: { "\($0.areaID.uuidString)-\($0.areaName)-\($0.colorHex)" == summary.id }),
-                               !detail.projectSummaries.isEmpty {
-                                FlowLayout(spacing: 6) {
-                                    ForEach(detail.projectSummaries) { proj in
-                                        HStack(spacing: 4) {
-                                            Circle()
-                                                .fill(Color(hex: proj.colorHex))
-                                                .frame(width: 5, height: 5)
-                                            Text(proj.projectName)
-                                                .font(.system(size: 10, weight: .medium))
-                                                .foregroundStyle(.primary.opacity(0.85))
-                                            Text(DurationText.readable(proj.focusedSeconds))
-                                                .font(.system(size: 9))
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2.5)
-                                        .background(Color(hex: proj.colorHex).opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-                                    }
-                                }
-                                .padding(.top, 2)
-                            }
+                        VStack(alignment: .leading, spacing: 24) {
+                            areaShareContent(stats)
+
+                            Divider()
+
+                            hourlyChart(stats)
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(22)
+            // Date selection animates the heatmap highlight. Do not interpolate
+            // chart marks or their colors between different daily datasets.
+            .transaction { transaction in
+                transaction.animation = nil
+                transaction.disablesAnimations = true
+            }
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             .overlay(
                 RoundedRectangle(cornerRadius: 16)
@@ -404,77 +329,138 @@ struct StatisticsView: View {
         }
     }
 
-    // MARK: - Hourly Section
-    private func hourlySection(_ stats: DayStats) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Label("时间段分布", systemImage: "waveform.path.ecg")
-                    .font(.title2.bold())
-                Spacer()
+    private func areaShareContent(_ stats: DayStats) -> some View {
+        HStack(spacing: 32) {
+            // Donut Chart
+            ZStack {
+                Chart(stats.summaries) { summary in
+                    SectorMark(
+                        angle: .value("工作时长", summary.seconds),
+                        innerRadius: .ratio(0.64),
+                        angularInset: 2.0
+                    )
+                    .foregroundStyle(Color(hex: summary.colorHex))
+                    .cornerRadius(4)
+                }
+                .frame(width: 196, height: 196)
+
+                VStack(spacing: 3) {
+                    Text(DurationText.readable(stats.workSeconds))
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .multilineTextAlignment(.center)
+                    Text(chartGranularity == .detailed ? "细分统计" : "总工作时间")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                Chart {
-                    ForEach(stats.hourlyBuckets) { bucket in
-                        RectangleMark(
-                            xStart: .value("小时开始", bucket.startsAt.addingTimeInterval(90)),
-                            xEnd: .value("小时结束", bucket.startsAt.addingTimeInterval(3510)),
-                            yStart: .value("分钟开始", 0),
-                            yEnd: .value("分钟结束", 60)
-                        )
-                        .foregroundStyle(Color.primary.opacity(0.035))
-                        .cornerRadius(3)
-                    }
-                    ForEach(stats.minuteBlocks) { block in
-                        RectangleMark(
-                            xStart: .value("小时开始", block.hourStart.addingTimeInterval(90)),
-                            xEnd: .value("小时结束", block.hourEnd.addingTimeInterval(-90)),
-                            yStart: .value("分钟开始", block.minuteStart),
-                            yEnd: .value("分钟结束", block.minuteEnd)
-                        )
-                        .foregroundStyle(Color(hex: block.colorHex).opacity(0.82))
-                        .cornerRadius(3)
-                    }
-                }
-                .chartXAxis {
-                    AxisMarks(values: hourlyTickDates(of: stats.hourlyBuckets)) { _ in
-                        AxisGridLine().foregroundStyle(Color.secondary.opacity(0.08))
-                        AxisValueLabel(format: HourLabelFormatStyle())
-                    }
-                }
-                .chartYAxisLabel("分钟")
-                .chartYAxis {
-                    AxisMarks(values: [0, 15, 30, 45, 60]) { _ in
-                        AxisGridLine().foregroundStyle(Color.secondary.opacity(0.08))
-                        AxisValueLabel()
-                    }
-                }
-                .chartYScale(domain: 0...60)
-                .chartXScale(domain: model.ledgerInterval(for: model.statisticsDate).start...model.ledgerInterval(for: model.statisticsDate).end)
-                .frame(height: 230)
-
-                // Category chips (tightly packed to the left)
-                FlowLayout(spacing: 8) {
-                    ForEach(stats.summaries) { summary in
-                        HStack(spacing: 6) {
-                            Circle().fill(Color(hex: summary.colorHex)).frame(width: 7, height: 7)
-                            Text(summary.name).lineLimit(1)
+            // Progress Bars List
+            VStack(spacing: 12) {
+                ForEach(stats.summaries) { summary in
+                    let percent = sharePercent(of: summary, total: stats.workSeconds)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(Color(hex: summary.colorHex))
+                                .frame(width: 8, height: 8)
+                            Text(summary.name)
+                                .font(.callout.weight(.medium))
+                            Spacer()
+                            Text(DurationText.readable(summary.seconds))
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                            Text("\(percent)%")
+                                .font(.callout.monospacedDigit().weight(.semibold))
+                                .frame(minWidth: 42, alignment: .trailing)
                         }
-                        .font(.caption)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(Color(hex: summary.colorHex).opacity(0.12), in: Capsule())
+
+                        // Visual bar
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.06))
+                                    .frame(height: 5)
+                                Capsule()
+                                    .fill(Color(hex: summary.colorHex))
+                                    .frame(
+                                        width: max(4, geo.size.width * CGFloat(percent) / 100),
+                                        height: 5
+                                    )
+                            }
+                        }
+                        .frame(height: 5)
+
+                        // Sub-projects breakdown for this category (when in overview mode)
+                        if chartGranularity == .overview,
+                           let detail = stats.detailSummaries.first(where: { "\($0.areaID.uuidString)-\($0.areaName)-\($0.colorHex)" == summary.id }),
+                           !detail.projectSummaries.isEmpty {
+                            FlowLayout(spacing: 6) {
+                                ForEach(detail.projectSummaries) { proj in
+                                    HStack(spacing: 4) {
+                                        Circle()
+                                            .fill(Color(hex: proj.colorHex))
+                                            .frame(width: 5, height: 5)
+                                        Text(proj.projectName)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .foregroundStyle(.primary.opacity(0.85))
+                                        Text(DurationText.readable(proj.focusedSeconds))
+                                            .font(.system(size: 9))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2.5)
+                                    .background(Color(hex: proj.colorHex).opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+                                }
+                            }
+                            .padding(.top, 2)
+                        }
                     }
                 }
             }
-            .padding(22)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
-            )
-            .hoverLift()
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func hourlyChart(_ stats: DayStats) -> some View {
+        Chart {
+            ForEach(stats.hourlyBuckets) { bucket in
+                RectangleMark(
+                    xStart: .value("小时开始", bucket.startsAt.addingTimeInterval(90)),
+                    xEnd: .value("小时结束", bucket.startsAt.addingTimeInterval(3510)),
+                    yStart: .value("分钟开始", 0),
+                    yEnd: .value("分钟结束", 60)
+                )
+                .foregroundStyle(Color.primary.opacity(0.035))
+                .cornerRadius(3)
+            }
+            ForEach(stats.minuteBlocks) { block in
+                RectangleMark(
+                    xStart: .value("小时开始", block.hourStart.addingTimeInterval(90)),
+                    xEnd: .value("小时结束", block.hourEnd.addingTimeInterval(-90)),
+                    yStart: .value("分钟开始", block.minuteStart),
+                    yEnd: .value("分钟结束", block.minuteEnd)
+                )
+                .foregroundStyle(Color(hex: block.colorHex).opacity(0.82))
+                .cornerRadius(3)
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: hourlyTickDates(of: stats.hourlyBuckets)) { _ in
+                AxisGridLine().foregroundStyle(Color.secondary.opacity(0.08))
+                AxisValueLabel(format: HourLabelFormatStyle())
+            }
+        }
+        .chartYAxisLabel("分钟")
+        .chartYAxis {
+            AxisMarks(values: [0, 15, 30, 45, 60]) { _ in
+                AxisGridLine().foregroundStyle(Color.secondary.opacity(0.08))
+                AxisValueLabel()
+            }
+        }
+        .chartYScale(domain: 0...60)
+        .chartXScale(domain: model.ledgerInterval(for: model.statisticsDate).start...model.ledgerInterval(for: model.statisticsDate).end)
+        .frame(height: 230)
     }
 
     // MARK: - Sessions Section
@@ -767,44 +753,28 @@ private struct HourLabelFormatStyle: FormatStyle {
     }
 }
 
-private struct MetricCard: View {
+private struct MetricPill: View {
     let title: String
     let value: String
     let icon: String
     let accentColor: Color
 
     var body: some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(accentColor.opacity(0.14))
-                    .frame(width: 28, height: 28)
-                Image(systemName: icon)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(accentColor)
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Text(value)
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .foregroundStyle(accentColor)
+                .font(.system(size: 11, weight: .semibold))
+            Text(title)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
         }
-        .frame(minHeight: 52)
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-        )
-        .hoverLift()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color.primary.opacity(0.04), in: Capsule())
     }
 }
 
