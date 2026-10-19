@@ -378,6 +378,9 @@ final class AppModel: ObservableObject {
         for sIndex in data.sessions.indices where data.sessions[sIndex].projectID == projectID {
             data.sessions[sIndex].projectName = cleanName
         }
+        if data.activeRun?.projectID == projectID {
+            data.activeRun?.projectName = cleanName
+        }
         persist()
     }
 

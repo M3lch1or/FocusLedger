@@ -883,3 +883,59 @@ private func session(
     #expect(empty.workingDays == 0)
     #expect(empty.averageDailyWorkSeconds == 0)
 }
+
+@Test func weeklyWorkSummaryUsesMondayAndPositiveLedgerDays() {
+    let calendar = utcCalendar()
+    let areaID = UUID()
+    let monday = session(areaID: areaID, startingAt: moment(2026, 10, 12, 9, calendar: calendar), minutes: 60)
+    let sameDay = session(areaID: areaID, startingAt: moment(2026, 10, 12, 14, calendar: calendar), minutes: 30)
+    var restOnly = session(areaID: areaID, startingAt: moment(2026, 10, 14, 9, calendar: calendar), minutes: 0)
+    restOnly.restedSeconds = 30 * 60
+    let previousWeek = session(areaID: areaID, startingAt: moment(2026, 10, 12, 3, calendar: calendar), minutes: 300)
+    let futureDay = session(areaID: areaID, startingAt: moment(2026, 10, 19, 6, calendar: calendar), minutes: 300)
+    let zeroDay = session(areaID: areaID, startingAt: moment(2026, 10, 16, 9, calendar: calendar), minutes: 0)
+    let summary = FocusStatistics.currentWeekWorkSummary(
+        from: [monday, sameDay, restOnly, previousWeek, futureDay, zeroDay], dayStartHour: 4,
+        today: moment(2026, 10, 19, 3, calendar: calendar), calendar: calendar
+    )
+    #expect(summary.elapsedDays == 7)
+    #expect(summary.workingDays == 2)
+    #expect(summary.totalWorkSeconds == 120 * 60)
+    #expect(summary.averageDailyWorkSeconds == 60 * 60)
+    let empty = FocusStatistics.currentWeekWorkSummary(
+        from: [], dayStartHour: 4, today: moment(2026, 10, 19, 6, calendar: calendar), calendar: calendar
+    )
+    #expect(empty.elapsedDays == 1)
+    #expect(empty.workingDays == 0)
+    #expect(empty.averageDailyWorkSeconds == 0)
+}
+
+@Test func selectedWeekAndMonthSummariesIncludeWholeHistoricalPeriods() {
+    let calendar = utcCalendar()
+    let areaID = UUID()
+    let first = session(areaID: areaID, startingAt: moment(2026, 9, 30, 9, calendar: calendar), minutes: 60)
+    let laterInWeek = session(areaID: areaID, startingAt: moment(2026, 10, 4, 9, calendar: calendar), minutes: 120)
+    let nextWeek = session(areaID: areaID, startingAt: moment(2026, 10, 5, 9, calendar: calendar), minutes: 300)
+    let selected = moment(2026, 9, 29, 0, calendar: calendar)
+    let today = moment(2026, 10, 19, 12, calendar: calendar)
+    let records = [first, laterInWeek, nextWeek]
+    let week = FocusStatistics.currentWeekWorkSummary(
+        from: records, dayStartHour: 4, containingLedgerDay: selected, today: today, calendar: calendar
+    )
+    #expect(week.elapsedDays == 7)
+    #expect(week.workingDays == 2)
+    #expect(week.averageDailyWorkSeconds == 90 * 60)
+    let month = FocusStatistics.currentMonthWorkSummary(
+        from: records, dayStartHour: 4, containingLedgerDay: selected, today: today, calendar: calendar
+    )
+    #expect(month.elapsedDays == 30)
+    #expect(month.workingDays == 1)
+    #expect(month.averageDailyWorkSeconds == 60 * 60)
+    let currentMonth = FocusStatistics.currentMonthWorkSummary(
+        from: records, dayStartHour: 4, containingLedgerDay: moment(2026, 10, 1, 0, calendar: calendar),
+        today: today, calendar: calendar
+    )
+    #expect(currentMonth.elapsedDays == 19)
+    #expect(currentMonth.workingDays == 2)
+    #expect(currentMonth.averageDailyWorkSeconds == 210 * 60)
+}

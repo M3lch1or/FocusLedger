@@ -43,6 +43,7 @@ struct HeatmapCardView: View {
     }
 
     private struct MonthlyCacheKey: Hashable {
+        let selectedDay: Date
         let today: Date
         let calendar: Calendar
     }
@@ -51,9 +52,28 @@ struct HeatmapCardView: View {
         let calendar = Calendar.current
         let now = Date()
         let day = FocusStatistics.ledgerDay(of: now, dayStartHour: model.dayStartHour, calendar: calendar)
-        return model.cachedStatistics(for: MonthlyCacheKey(today: day, calendar: calendar)) {
+        return model.cachedStatistics(for: MonthlyCacheKey(selectedDay: calendar.startOfDay(for: model.statisticsDate), today: day, calendar: calendar)) {
             FocusStatistics.currentMonthWorkSummary(
-                from: model.sessions, dayStartHour: model.dayStartHour, today: now, calendar: calendar
+                from: model.sessions, dayStartHour: model.dayStartHour,
+                containingLedgerDay: model.statisticsDate, today: now, calendar: calendar
+            )
+        }
+    }
+
+    private struct WeeklyCacheKey: Hashable {
+        let selectedDay: Date
+        let today: Date
+        let calendar: Calendar
+    }
+
+    private var weeklyWork: WeeklyWorkSummary {
+        let calendar = Calendar.current
+        let now = Date()
+        let day = FocusStatistics.ledgerDay(of: now, dayStartHour: model.dayStartHour, calendar: calendar)
+        return model.cachedStatistics(for: WeeklyCacheKey(selectedDay: calendar.startOfDay(for: model.statisticsDate), today: day, calendar: calendar)) {
+            FocusStatistics.currentWeekWorkSummary(
+                from: model.sessions, dayStartHour: model.dayStartHour,
+                containingLedgerDay: model.statisticsDate, today: now, calendar: calendar
             )
         }
     }
@@ -73,6 +93,7 @@ struct HeatmapCardView: View {
     var body: some View {
         let data = heatmapData
         let month = monthlyWork
+        let week = weeklyWork
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
         let selectedDate = calendar.startOfDay(for: model.statisticsDate)
@@ -104,29 +125,12 @@ struct HeatmapCardView: View {
 
                 Spacer()
 
-                // Year Badge
-                HStack(spacing: 6) {
-                    Image(systemName: "calendar")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.brand)
-                    Text("\(String(currentYear)) 全年")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.primary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4.5)
-                .background(Color.primary.opacity(0.04), in: Capsule())
+
             }
 
             VStack(alignment: .leading, spacing: 16) {
                 // MARK: - Quick Streak Summary Badges
                 FlowLayout(spacing: 12) {
-                    summaryPill(
-                        icon: "flame.fill",
-                        color: .orange,
-                        title: "当前连续",
-                        value: "\(data.currentStreak) 天"
-                    )
                     summaryPill(
                         icon: "trophy.fill",
                         color: .yellow,
@@ -134,31 +138,33 @@ struct HeatmapCardView: View {
                         value: "\(data.longestStreak) 天"
                     )
                     summaryPill(
-                        icon: "calendar.badge.checkmark",
-                        color: Color.brand,
-                        title: "年度打卡率",
-                        value: "\(data.completionRatePercent)% (\(data.activeDays)/\(data.totalDays) 天)"
+                        icon: "calendar",
+                        color: .blue,
+                        title: "当周工作天数",
+                        value: "\(week.workingDays)/\(week.elapsedDays) 天"
                     )
+                    .help("所选日期所在周：工作时间大于 0 的天数 / 截至今天已过天数（周一至周日）")
                     summaryPill(
-                        icon: "clock.fill",
-                        color: .indigo,
-                        title: "年度总工作时间",
-                        value: DurationText.readable(data.totalWorkSeconds)
+                        icon: "clock.arrow.circlepath",
+                        color: .cyan,
+                        title: "当周日均工作时间",
+                        value: week.averageDailyWorkSeconds == 0 ? "0 分钟" : DurationText.readable(week.averageDailyWorkSeconds)
                     )
+                    .help("当周总工作时间 ÷ 当周工作时间大于 0 的 \(week.workingDays) 天")
                     summaryPill(
                         icon: "calendar",
                         color: .purple,
-                        title: "本月工作天数",
+                        title: "当月工作天数",
                         value: "\(month.workingDays)/\(month.elapsedDays) 天"
                     )
-                    .help("本月工作时间大于 0 的天数 / 本月截至当前统计日的总天数")
+                    .help("所选日期所在月：工作时间大于 0 的天数 / 截至今天已过总天数")
                     summaryPill(
                         icon: "clock.arrow.circlepath",
                         color: .teal,
-                        title: "本月日均工作时间",
+                        title: "当月日均工作时间",
                         value: month.averageDailyWorkSeconds == 0 ? "0 分钟" : DurationText.readable(month.averageDailyWorkSeconds)
                     )
-                    .help("本月总工作时间 ÷ 本月工作时间大于 0 的 \(month.workingDays) 天")
+                    .help("当月总工作时间 ÷ 当月工作时间大于 0 的 \(month.workingDays) 天")
                 }
 
                 // MARK: - Heatmap Grid (Jan 1 to Dec 31)

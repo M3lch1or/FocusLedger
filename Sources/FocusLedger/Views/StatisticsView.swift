@@ -270,7 +270,7 @@ struct StatisticsView: View {
     private func workDistributionSection(_ stats: DayStats) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center) {
-                Label("工作分布", systemImage: "chart.pie.fill")
+                Label("日工作细则", systemImage: "chart.pie.fill")
                     .font(.title2.bold())
 
                 Spacer()

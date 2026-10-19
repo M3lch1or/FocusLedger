@@ -937,18 +937,6 @@ private struct AreaRow: View {
                 PalettePicker(selectedHex: $colorHex)
                     .onChange(of: colorHex) { _, _ in save() }
 
-                // Go to timer button
-                Button {
-                    model.selectedAreaID = area.id
-                    model.selectedPage = .timer
-                } label: {
-                    Image(systemName: "timer")
-                        .font(.system(size: 13))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help("以此领域开始专注")
-
                 // Trash button
                 Button(role: .destructive, action: onDelete) {
                     Image(systemName: "trash")
@@ -961,43 +949,22 @@ private struct AreaRow: View {
 
             // 次栏：阶段性子项目（阶段性进行的事务）
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text("阶段性子项目")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
-
-                    Text("(\(activeProjects.count))")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-
-                    Spacer()
+                FlowLayout(spacing: 6) {
+                    ForEach(activeProjects) { project in
+                        ActiveProjectChip(model: model, area: area, project: project)
+                    }
 
                     if !isAddingProject {
                         Button {
                             isAddingProject = true
                         } label: {
-                            HStack(spacing: 3) {
-                                Image(systemName: "plus")
-                                Text("添加子项目")
-                            }
-                            .font(.system(size: 11))
+                            Label("添加子项目", systemImage: "plus")
+                                .font(.system(size: 11))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(Color.accentColor)
-                    }
-                }
-
-                // 进行中的子项目
-                if activeProjects.isEmpty && !isAddingProject {
-                    Text("暂无活跃子项目，点击右上角添加（如：做实验、读论文、刷面经）")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 2)
-                } else {
-                    FlowLayout(spacing: 6) {
-                        ForEach(activeProjects) { project in
-                            ActiveProjectChip(model: model, area: area, project: project)
-                        }
                     }
                 }
 
@@ -1124,6 +1091,8 @@ struct ActiveProjectChip: View {
     let area: FocusArea
     let project: FocusProject
     @State private var isShowingColorPicker: Bool = false
+    @State private var isRenaming = false
+    @State private var editedName = ""
 
     var body: some View {
         HStack(spacing: 5) {
@@ -1141,6 +1110,13 @@ struct ActiveProjectChip: View {
                 .font(.system(size: 11))
 
             Menu {
+                Button {
+                    editedName = project.name
+                    isRenaming = true
+                } label: {
+                    Label("更改名称", systemImage: "pencil")
+                }
+
                 Button {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
                         isShowingColorPicker = true
@@ -1171,6 +1147,14 @@ struct ActiveProjectChip: View {
         .overlay {
             RoundedRectangle(cornerRadius: 6)
                 .strokeBorder(Color(hex: project.colorHex).opacity(0.35), lineWidth: 1)
+        }
+        .alert("更改子项目名称", isPresented: $isRenaming) {
+            TextField("子项目名称", text: $editedName)
+            Button("取消", role: .cancel) { }
+            Button("保存") {
+                model.renameProject(inAreaID: area.id, projectID: project.id, newName: editedName)
+            }
+            .disabled(editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .popover(isPresented: $isShowingColorPicker, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {

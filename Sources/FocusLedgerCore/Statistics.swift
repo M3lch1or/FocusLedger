@@ -538,20 +538,25 @@ public enum FocusStatistics {
 
     // MARK: - Contribution Heatmap
 
-    /// Current ledger month through today. Only days with positive total work
+    /// Selected ledger month, capped at today. Only days with positive total work
     /// contribute to the working-day count and the daily average denominator.
     public static func currentMonthWorkSummary(
         from sessions: [FocusSession],
         dayStartHour: Int,
+        containingLedgerDay: Date? = nil,
         today: Date = Date(),
         calendar: Calendar = .current
     ) -> MonthlyWorkSummary {
         let day = ledgerDay(of: today, dayStartHour: dayStartHour, calendar: calendar)
-        let monthStart = calendar.dateInterval(of: .month, for: day)?.start ?? day
-        let elapsedDays = max(1, (calendar.dateComponents([.day], from: monthStart, to: day).day ?? 0) + 1)
-        let end = interval(ofLedgerDay: day, dayStartHour: dayStartHour, calendar: calendar).end
+        let selected = calendar.startOfDay(for: containingLedgerDay ?? day)
+        let month = calendar.dateInterval(of: .month, for: selected)
+        let monthStart = month?.start ?? selected
+        let monthLast = calendar.date(byAdding: .day, value: -1, to: month?.end ?? selected) ?? selected
+        let cutoff = min(day, monthLast)
+        let elapsedDays = max(1, (calendar.dateComponents([.day], from: monthStart, to: cutoff).day ?? 0) + 1)
+        let end = interval(ofLedgerDay: cutoff, dayStartHour: dayStartHour, calendar: calendar).end
         let monthly = self.sessions(
-            inLedgerMonthContaining: day,
+            inLedgerMonthContaining: selected,
             from: sessions,
             dayStartHour: dayStartHour,
             calendar: calendar
@@ -564,6 +569,33 @@ public enum FocusStatistics {
         return MonthlyWorkSummary(
             totalWorkSeconds: dailyWork.values.reduce(0, +),
             elapsedDays: elapsedDays,
+            workingDays: dailyWork.values.filter { $0 > 0 }.count
+        )
+    }
+
+    /// Selected Monday–Sunday week, capped at today, including recorded rest.
+    public static func currentWeekWorkSummary(
+        from sessions: [FocusSession],
+        dayStartHour: Int,
+        containingLedgerDay: Date? = nil,
+        today: Date = Date(),
+        calendar: Calendar = .current
+    ) -> WeeklyWorkSummary {
+        let day = ledgerDay(of: today, dayStartHour: dayStartHour, calendar: calendar)
+        let selected = calendar.startOfDay(for: containingLedgerDay ?? day)
+        let daysSinceMonday = (calendar.component(.weekday, from: selected) + 5) % 7
+        let weekStart = calendar.date(byAdding: .day, value: -daysSinceMonday, to: selected) ?? selected
+        let weekLast = calendar.date(byAdding: .day, value: 6, to: weekStart) ?? selected
+        let cutoff = min(day, weekLast)
+        var dailyWork: [Date: TimeInterval] = [:]
+        for session in sessions {
+            let ledger = ledgerDay(of: session.startedAt, dayStartHour: dayStartHour, calendar: calendar)
+            guard ledger >= weekStart, ledger <= cutoff else { continue }
+            dailyWork[ledger, default: 0] += session.focusedSeconds + (session.restedSeconds ?? 0)
+        }
+        return WeeklyWorkSummary(
+            totalWorkSeconds: dailyWork.values.reduce(0, +),
+            elapsedDays: max(1, (calendar.dateComponents([.day], from: weekStart, to: cutoff).day ?? 0) + 1),
             workingDays: dailyWork.values.filter { $0 > 0 }.count
         )
     }
@@ -906,6 +938,15 @@ public enum FocusStatistics {
 // MARK: - Contribution Heatmap Models
 
 public struct MonthlyWorkSummary: Equatable, Sendable {
+    public let totalWorkSeconds: TimeInterval
+    public let elapsedDays: Int
+    public let workingDays: Int
+    public var averageDailyWorkSeconds: TimeInterval {
+        workingDays > 0 ? totalWorkSeconds / Double(workingDays) : 0
+    }
+}
+
+public struct WeeklyWorkSummary: Equatable, Sendable {
     public let totalWorkSeconds: TimeInterval
     public let elapsedDays: Int
     public let workingDays: Int
