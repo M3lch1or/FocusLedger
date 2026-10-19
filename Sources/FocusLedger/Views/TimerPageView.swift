@@ -7,6 +7,25 @@ struct TimerPageView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 32) {
+                HStack {
+                    Spacer()
+                    Button {
+                        model.isShowingManualEntry = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text("补录专注")
+                                .font(.system(size: 13, weight: .medium))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.regular)
+                    .help("手动补录一条已完成的专注记录 (⌘N)")
+                }
+
                 switch model.phase {
                 case .idle:
                     idleContent.transition(pageTransition)

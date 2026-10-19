@@ -178,23 +178,6 @@ struct StatisticsView: View {
                 }
 
                 Spacer()
-
-                Button {
-                    model.isShowingManualEntry = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                        Text("补录专注")
-                            .font(.system(size: 13, weight: .medium))
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.regular)
-                .keyboardShortcut("n", modifiers: .command)
-                .help("手动补录一条已完成的专注记录 (⌘N)")
             }
 
             HStack(alignment: .center) {
@@ -237,35 +220,24 @@ struct StatisticsView: View {
     }
 
     private func metricCards(_ stats: DayStats) -> some View {
-        let focusEfficiency: String? = stats.workSeconds > 0
-            ? "\(Int((stats.focusSeconds / stats.workSeconds * 100).rounded()))%"
-            : nil
-
-        let completedCount = stats.sessions.filter(\.completed).count
-        let avgFocusMins = stats.sessions.isEmpty ? 0 : Int((stats.focusSeconds / Double(stats.sessions.count) / 60).rounded())
-
         return Group {
             MetricCard(
-                title: "工作周期",
+                title: "工作时间",
                 value: durationText(stats.workSeconds),
-                subtitle: "专注与休息总投入",
                 icon: "hourglass",
                 accentColor: Color.brand
             )
 
             MetricCard(
-                title: "净专注时间",
+                title: "专注时间",
                 value: durationText(stats.focusSeconds),
-                subtitle: focusEfficiency.map { "占比 \($0)" } ?? "暂无投入",
                 icon: "brain.head.profile",
-                accentColor: .indigo,
-                badge: focusEfficiency.map { "心流率 \($0)" }
+                accentColor: .indigo
             )
 
             MetricCard(
-                title: "有效休息",
+                title: "休息时间",
                 value: durationText(stats.restSeconds),
-                subtitle: "身心调节与恢复",
                 icon: "cup.and.saucer.fill",
                 accentColor: .green
             )
@@ -273,10 +245,8 @@ struct StatisticsView: View {
             MetricCard(
                 title: "专注轮次",
                 value: "\(stats.sessions.count) 轮",
-                subtitle: stats.sessions.isEmpty ? "今日暂无记录" : "均 \(avgFocusMins) 分钟/轮",
                 icon: "checkmark.seal.fill",
-                accentColor: .orange,
-                badge: stats.sessions.isEmpty ? nil : "\(completedCount) 轮达标"
+                accentColor: .orange
             )
         }
     }
@@ -355,7 +325,7 @@ struct StatisticsView: View {
                         Text(DurationText.readable(stats.workSeconds))
                             .font(.system(size: 15, weight: .bold, design: .rounded))
                             .multilineTextAlignment(.center)
-                        Text(chartGranularity == .detailed ? "细分统计" : "总周期")
+                        Text(chartGranularity == .detailed ? "细分统计" : "总工作时间")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -806,49 +776,33 @@ private struct HourLabelFormatStyle: FormatStyle {
 private struct MetricCard: View {
     let title: String
     let value: String
-    let subtitle: String
     let icon: String
     let accentColor: Color
-    var badge: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(accentColor.opacity(0.14))
-                        .frame(width: 28, height: 28)
-                    Image(systemName: icon)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(accentColor)
-                }
-                Spacer()
-                if let badge {
-                    Text(badge)
-                        .font(.system(size: 10, weight: .semibold))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(accentColor.opacity(0.12), in: Capsule())
-                        .foregroundStyle(accentColor)
-                }
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(accentColor.opacity(0.14))
+                    .frame(width: 28, height: 28)
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(accentColor)
             }
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
                 Text(value)
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                Text(title)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
             }
-
-            Text(subtitle)
-                .font(.system(size: 11))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(minHeight: 52)
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))

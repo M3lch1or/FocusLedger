@@ -538,7 +538,7 @@ public enum FocusStatistics {
 
     // MARK: - Contribution Heatmap
 
-    /// Maps focus seconds to an activity level matching 0h, 2h, 4h, 6h, 8h thresholds:
+    /// Maps work seconds (focus plus recorded rest) to an activity level matching 0h, 2h, 4h, 6h, 8h thresholds:
     /// - Level 0: 0h (0s)
     /// - Level 1: 0h ~ 2h (< 7200s)
     /// - Level 2: 2h ~ 4h (7200s ..< 14400s)
@@ -564,12 +564,13 @@ public enum FocusStatistics {
     ) -> HeatmapData {
         let targetEndLedgerDay = ledgerDay(of: referenceDate, dayStartHour: dayStartHour, calendar: calendar)
 
-        // 1. Group sessions by ledger day
-        var dailyFocusMap: [Date: TimeInterval] = [:]
+        // Group work time by the same ledger day as the daily statistics.
+        // Unknown rest in legacy records contributes zero, never an estimate.
+        var dailyWorkMap: [Date: TimeInterval] = [:]
         var dailyCountMap: [Date: Int] = [:]
         for session in sessions {
             let sDay = ledgerDay(of: session.startedAt, dayStartHour: dayStartHour, calendar: calendar)
-            dailyFocusMap[sDay, default: 0] += session.focusedSeconds
+            dailyWorkMap[sDay, default: 0] += session.focusedSeconds + (session.restedSeconds ?? 0)
             dailyCountMap[sDay, default: 0] += 1
         }
 
@@ -582,7 +583,7 @@ public enum FocusStatistics {
         var weeks: [HeatmapWeek] = []
         var totalPastDays = 0
         var activeDays = 0
-        var windowTotalFocusSeconds: TimeInterval = 0
+        var windowTotalWorkSeconds: TimeInterval = 0
         var lastSeenMonth = -1
 
         for w in 0..<weeksCount {
@@ -593,15 +594,15 @@ public enum FocusStatistics {
             for d in 0..<7 {
                 guard let dayDate = calendar.date(byAdding: .day, value: d, to: weekMonday) else { continue }
                 let isFuture = dayDate > targetEndLedgerDay
-                let focusSec = isFuture ? 0 : (dailyFocusMap[dayDate] ?? 0)
+                let workSec = isFuture ? 0 : (dailyWorkMap[dayDate] ?? 0)
                 let count = isFuture ? 0 : (dailyCountMap[dayDate] ?? 0)
-                let level = isFuture ? 0 : heatmapLevel(for: focusSec)
+                let level = isFuture ? 0 : heatmapLevel(for: workSec)
 
                 if !isFuture {
                     totalPastDays += 1
-                    if focusSec > 0 {
+                    if workSec > 0 {
                         activeDays += 1
-                        windowTotalFocusSeconds += focusSec
+                        windowTotalWorkSeconds += workSec
                     }
                 }
 
@@ -616,7 +617,7 @@ public enum FocusStatistics {
                 days.append(
                     HeatmapDay(
                         date: dayDate,
-                        totalFocusSeconds: focusSec,
+                        totalWorkSeconds: workSec,
                         sessionCount: count,
                         level: level,
                         weekdayIndex: d,
@@ -629,7 +630,7 @@ public enum FocusStatistics {
         }
 
         // 3. Compute streaks (current & longest) across all session history
-        let allActiveDays = dailyFocusMap
+        let allActiveDays = dailyWorkMap
             .filter { $0.value > 0 }
             .keys
             .sorted()
@@ -652,20 +653,20 @@ public enum FocusStatistics {
                 }
             }
 
-            let todayHasFocus = (dailyFocusMap[targetEndLedgerDay] ?? 0) > 0
+            let todayHasWork = (dailyWorkMap[targetEndLedgerDay] ?? 0) > 0
             let yesterday = calendar.date(byAdding: .day, value: -1, to: targetEndLedgerDay) ?? targetEndLedgerDay
-            let yesterdayHasFocus = (dailyFocusMap[yesterday] ?? 0) > 0
+            let yesterdayHasWork = (dailyWorkMap[yesterday] ?? 0) > 0
 
-            if todayHasFocus {
+            if todayHasWork {
                 var cursor = targetEndLedgerDay
-                while (dailyFocusMap[cursor] ?? 0) > 0 {
+                while (dailyWorkMap[cursor] ?? 0) > 0 {
                     currentStreak += 1
                     guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
                     cursor = prev
                 }
-            } else if yesterdayHasFocus {
+            } else if yesterdayHasWork {
                 var cursor = yesterday
-                while (dailyFocusMap[cursor] ?? 0) > 0 {
+                while (dailyWorkMap[cursor] ?? 0) > 0 {
                     currentStreak += 1
                     guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
                     cursor = prev
@@ -677,7 +678,7 @@ public enum FocusStatistics {
             weeks: weeks,
             totalDays: totalPastDays,
             activeDays: activeDays,
-            totalFocusSeconds: windowTotalFocusSeconds,
+            totalWorkSeconds: windowTotalWorkSeconds,
             currentStreak: currentStreak,
             longestStreak: longestStreak
         )
@@ -693,12 +694,13 @@ public enum FocusStatistics {
     ) -> HeatmapData {
         let todayLedgerDay = ledgerDay(of: today, dayStartHour: dayStartHour, calendar: calendar)
 
-        // 1. Group sessions by ledger day
-        var dailyFocusMap: [Date: TimeInterval] = [:]
+        // Group work time by the same ledger day as the daily statistics.
+        // Unknown rest in legacy records contributes zero, never an estimate.
+        var dailyWorkMap: [Date: TimeInterval] = [:]
         var dailyCountMap: [Date: Int] = [:]
         for session in sessions {
             let sDay = ledgerDay(of: session.startedAt, dayStartHour: dayStartHour, calendar: calendar)
-            dailyFocusMap[sDay, default: 0] += session.focusedSeconds
+            dailyWorkMap[sDay, default: 0] += session.focusedSeconds + (session.restedSeconds ?? 0)
             dailyCountMap[sDay, default: 0] += 1
         }
 
@@ -730,7 +732,7 @@ public enum FocusStatistics {
         var weeks: [HeatmapWeek] = []
         var totalPastDays = 0
         var activeDays = 0
-        var yearTotalFocusSeconds: TimeInterval = 0
+        var yearTotalWorkSeconds: TimeInterval = 0
         var markedMonths: Set<Int> = []
 
         for w in 0..<weeksCount {
@@ -746,15 +748,15 @@ public enum FocusStatistics {
 
                 let isOutOfYear = (dayYear != year)
                 let isFuture = !isOutOfYear && (dayDate > todayLedgerDay)
-                let focusSec = (isOutOfYear || isFuture) ? 0 : (dailyFocusMap[dayDate] ?? 0)
+                let workSec = (isOutOfYear || isFuture) ? 0 : (dailyWorkMap[dayDate] ?? 0)
                 let count = (isOutOfYear || isFuture) ? 0 : (dailyCountMap[dayDate] ?? 0)
-                let level = (isOutOfYear || isFuture) ? 0 : heatmapLevel(for: focusSec)
+                let level = (isOutOfYear || isFuture) ? 0 : heatmapLevel(for: workSec)
 
                 if !isOutOfYear && !isFuture {
                     totalPastDays += 1
-                    if focusSec > 0 {
+                    if workSec > 0 {
                         activeDays += 1
-                        yearTotalFocusSeconds += focusSec
+                        yearTotalWorkSeconds += workSec
                     }
                 }
 
@@ -767,7 +769,7 @@ public enum FocusStatistics {
                 days.append(
                     HeatmapDay(
                         date: dayDate,
-                        totalFocusSeconds: focusSec,
+                        totalWorkSeconds: workSec,
                         sessionCount: count,
                         level: level,
                         weekdayIndex: d,
@@ -787,7 +789,7 @@ public enum FocusStatistics {
         }
 
         // 3. Streaks calculation
-        let allActiveDays = dailyFocusMap
+        let allActiveDays = dailyWorkMap
             .filter { $0.value > 0 }
             .keys
             .sorted()
@@ -810,20 +812,20 @@ public enum FocusStatistics {
                 }
             }
 
-            let todayHasFocus = (dailyFocusMap[todayLedgerDay] ?? 0) > 0
+            let todayHasWork = (dailyWorkMap[todayLedgerDay] ?? 0) > 0
             let yesterday = calendar.date(byAdding: .day, value: -1, to: todayLedgerDay) ?? todayLedgerDay
-            let yesterdayHasFocus = (dailyFocusMap[yesterday] ?? 0) > 0
+            let yesterdayHasWork = (dailyWorkMap[yesterday] ?? 0) > 0
 
-            if todayHasFocus {
+            if todayHasWork {
                 var cursor = todayLedgerDay
-                while (dailyFocusMap[cursor] ?? 0) > 0 {
+                while (dailyWorkMap[cursor] ?? 0) > 0 {
                     currentStreak += 1
                     guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
                     cursor = prev
                 }
-            } else if yesterdayHasFocus {
+            } else if yesterdayHasWork {
                 var cursor = yesterday
-                while (dailyFocusMap[cursor] ?? 0) > 0 {
+                while (dailyWorkMap[cursor] ?? 0) > 0 {
                     currentStreak += 1
                     guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
                     cursor = prev
@@ -835,7 +837,7 @@ public enum FocusStatistics {
             weeks: weeks,
             totalDays: totalPastDays,
             activeDays: activeDays,
-            totalFocusSeconds: yearTotalFocusSeconds,
+            totalWorkSeconds: yearTotalWorkSeconds,
             currentStreak: currentStreak,
             longestStreak: longestStreak
         )
@@ -884,7 +886,7 @@ public enum FocusStatistics {
 public struct HeatmapDay: Identifiable, Equatable, Sendable {
     public var id: Date { date }
     public let date: Date
-    public let totalFocusSeconds: TimeInterval
+    public let totalWorkSeconds: TimeInterval
     public let sessionCount: Int
     public let level: Int
     public let weekdayIndex: Int // 0 (Mon) ... 6 (Sun)
@@ -893,7 +895,7 @@ public struct HeatmapDay: Identifiable, Equatable, Sendable {
 
     public init(
         date: Date,
-        totalFocusSeconds: TimeInterval,
+        totalWorkSeconds: TimeInterval,
         sessionCount: Int,
         level: Int,
         weekdayIndex: Int,
@@ -901,7 +903,7 @@ public struct HeatmapDay: Identifiable, Equatable, Sendable {
         isOutOfYear: Bool = false
     ) {
         self.date = date
-        self.totalFocusSeconds = totalFocusSeconds
+        self.totalWorkSeconds = totalWorkSeconds
         self.sessionCount = sessionCount
         self.level = level
         self.weekdayIndex = weekdayIndex
@@ -927,7 +929,7 @@ public struct HeatmapData: Equatable, Sendable {
     public let weeks: [HeatmapWeek]
     public let totalDays: Int
     public let activeDays: Int
-    public let totalFocusSeconds: TimeInterval
+    public let totalWorkSeconds: TimeInterval
     public let currentStreak: Int
     public let longestStreak: Int
 
@@ -940,14 +942,14 @@ public struct HeatmapData: Equatable, Sendable {
         weeks: [HeatmapWeek],
         totalDays: Int,
         activeDays: Int,
-        totalFocusSeconds: TimeInterval,
+        totalWorkSeconds: TimeInterval,
         currentStreak: Int,
         longestStreak: Int
     ) {
         self.weeks = weeks
         self.totalDays = totalDays
         self.activeDays = activeDays
-        self.totalFocusSeconds = totalFocusSeconds
+        self.totalWorkSeconds = totalWorkSeconds
         self.currentStreak = currentStreak
         self.longestStreak = longestStreak
     }

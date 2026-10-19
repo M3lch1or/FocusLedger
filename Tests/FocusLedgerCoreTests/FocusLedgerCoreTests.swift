@@ -726,7 +726,7 @@ private func session(
     let sundayDay = lastWeek.days[6]
     #expect(sundayDay.weekdayIndex == 6)
     #expect(sundayDay.level == 2) // 130 mins = 7800s, in 2h~4h range -> level 2
-    #expect(sundayDay.totalFocusSeconds == 130 * 60)
+    #expect(sundayDay.totalWorkSeconds == 130 * 60)
     #expect(sundayDay.sessionCount == 1)
 }
 
@@ -766,6 +766,46 @@ private func session(
     #expect(lastWeek.days[4].isOutOfYear == true) // Jan 1, 2027
     #expect(lastWeek.days[5].isOutOfYear == true)
     #expect(lastWeek.days[6].isOutOfYear == true)
+}
+
+@Test func heatmapsUseWorkTimeForTotalsLevelsAndActiveDays() {
+    let calendar = utcCalendar()
+    let areaID = UUID()
+    let today = moment(2026, 10, 18, 12, calendar: calendar)
+    // Older records have unknown rest: use their recorded focus only.
+    let legacy = session(areaID: areaID, startingAt: moment(2026, 10, 16, 10, calendar: calendar), minutes: 60)
+    var restOnly = session(areaID: areaID, startingAt: moment(2026, 10, 17, 10, calendar: calendar), minutes: 0)
+    restOnly.restedSeconds = 20 * 60
+    var beforeBoundary = session(areaID: areaID, startingAt: moment(2026, 10, 18, 3, calendar: calendar), minutes: 15)
+    beforeBoundary.restedSeconds = 5 * 60
+    var focusAndRest = session(areaID: areaID, startingAt: moment(2026, 10, 18, 8, calendar: calendar), minutes: 100)
+    focusAndRest.restedSeconds = 20 * 60
+    var zeroRest = session(areaID: areaID, startingAt: moment(2026, 10, 18, 10, calendar: calendar), minutes: 10)
+    zeroRest.restedSeconds = 0
+    var future = session(areaID: areaID, startingAt: moment(2026, 10, 25, 10, calendar: calendar), minutes: 600)
+    future.restedSeconds = 60 * 60
+    let sessions = [legacy, restOnly, beforeBoundary, focusAndRest, zeroRest, future]
+    let daily = FocusStatistics.sessions(on: today, from: sessions, dayStartHour: 4, calendar: calendar)
+    #expect(FocusStatistics.total(fromDaySessions: daily) == 110 * 60)
+    #expect(FocusStatistics.workTotal(fromDaySessions: daily) == 130 * 60)
+
+    let heatmaps = [
+        FocusStatistics.heatmapData(from: sessions, endingOn: today, weeksCount: 2, dayStartHour: 4, calendar: calendar),
+        FocusStatistics.calendarYearHeatmapData(from: sessions, year: 2026, dayStartHour: 4, today: today, calendar: calendar),
+    ]
+    for data in heatmaps {
+        let days = data.weeks.flatMap(\.days)
+        let current = days.first { $0.date == calendar.startOfDay(for: today) }!
+        #expect(current.totalWorkSeconds == FocusStatistics.workTotal(fromDaySessions: daily))
+        #expect(current.level == 2) // Rest lifts 110 minutes of focus over the 2h threshold.
+        #expect(current.sessionCount == 2)
+        let previous = days.first { $0.date == moment(2026, 10, 17, 0, calendar: calendar) }!
+        #expect(previous.totalWorkSeconds == 40 * 60)
+        #expect(data.totalWorkSeconds == 230 * 60)
+        #expect(data.activeDays == 3)
+        #expect(data.currentStreak == 3)
+        #expect(data.longestStreak == 3)
+    }
 }
 
 @Test func fastCurrentStreakCalculation() {

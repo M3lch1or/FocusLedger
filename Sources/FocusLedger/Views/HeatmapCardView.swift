@@ -1,7 +1,7 @@
 import FocusLedgerCore
 import SwiftUI
 
-/// GitHub 风格的自然年（1月至12月）专注打卡热力图组件（按 0h, 2h, 4h, 6h, 8h 分级）
+/// GitHub 风格的自然年（1月至12月）工作时间热力图组件（按 0h, 2h, 4h, 6h, 8h 分级）
 struct HeatmapCardView: View {
     @EnvironmentObject private var model: AppModel
     @State private var hoveredDay: HeatmapDay? = nil
@@ -65,7 +65,7 @@ struct HeatmapCardView: View {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Label("\(String(currentYear)) 年度专注打卡热力图", systemImage: "square.grid.3x3.fill")
+                        Label("\(String(currentYear)) 年度工作时间热力图", systemImage: "square.grid.3x3.fill")
                             .font(.title2.bold())
 
                         if data.currentStreak > 0 {
@@ -124,8 +124,8 @@ struct HeatmapCardView: View {
                 summaryPill(
                     icon: "clock.fill",
                     color: .indigo,
-                    title: "年度总专注",
-                    value: DurationText.readable(data.totalFocusSeconds)
+                    title: "年度总工作时间",
+                    value: DurationText.readable(data.totalWorkSeconds)
                 )
                 Spacer()
             }
@@ -207,15 +207,15 @@ struct HeatmapCardView: View {
                             Text("未来日期")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
-                        } else if inspector.totalFocusSeconds > 0 {
-                            Text("专注投入 \(DurationText.readable(inspector.totalFocusSeconds))")
+                        } else if inspector.totalWorkSeconds > 0 {
+                            Text("工作时间 \(DurationText.readable(inspector.totalWorkSeconds))")
                                 .font(.callout.weight(.semibold))
                                 .foregroundStyle(Color.brand)
                             Text("(\(levelLabel(for: inspector.level)) · \(inspector.sessionCount) 轮)")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         } else {
-                            Text("当日无专注投入 (0h)")
+                            Text("当日无工作记录 (0h)")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
@@ -248,7 +248,7 @@ struct HeatmapCardView: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
 
-                    legendTile(level: 0, label: "0h", helpText: "0h: 未记录专注")
+                    legendTile(level: 0, label: "0h", helpText: "0h: 未记录工作时间")
                     legendTile(level: 1, label: "2h", helpText: "2h 档: 2小时以内")
                     legendTile(level: 2, label: "4h", helpText: "4h 档: 2 ~ 4小时")
                     legendTile(level: 3, label: "6h", helpText: "6h 档: 4 ~ 6小时")
@@ -383,10 +383,10 @@ struct HeatmapCardView: View {
     private func tooltipText(for day: HeatmapDay) -> String {
         if day.isFuture { return "未来日期" }
         let dateStr = formattedFullDate(day.date)
-        if day.totalFocusSeconds > 0 {
-            return "\(dateStr)\n专注投入：\(DurationText.readable(day.totalFocusSeconds)) (\(levelLabel(for: day.level)) · \(day.sessionCount) 轮)\n点击切换查看当日统计"
+        if day.totalWorkSeconds > 0 {
+            return "\(dateStr)\n工作时间：\(DurationText.readable(day.totalWorkSeconds)) (\(levelLabel(for: day.level)) · \(day.sessionCount) 轮)\n点击切换查看当日统计"
         } else {
-            return "\(dateStr)\n暂无专注记录 (0h)\n点击切换查看当日统计"
+            return "\(dateStr)\n暂无工作记录 (0h)\n点击切换查看当日统计"
         }
     }
 }
