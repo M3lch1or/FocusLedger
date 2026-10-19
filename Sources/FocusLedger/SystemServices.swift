@@ -56,18 +56,24 @@ enum WindowCoordinator {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private var statusBarController: StatusBarController?
+    private weak var model: AppModel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
     }
 
     func configureStatusItem(with model: AppModel) {
+        self.model = model
         guard statusBarController == nil else { return }
         statusBarController = StatusBarController(model: model)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        model?.flushPendingSaves()
     }
 
     nonisolated func userNotificationCenter(

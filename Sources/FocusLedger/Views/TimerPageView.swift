@@ -26,7 +26,6 @@ struct TimerPageView: View {
             .frame(maxWidth: .infinity)
             .animation(.snappy(duration: 0.35), value: model.phase)
         }
-        .navigationTitle("计时")
     }
 
     private var pageTransition: AnyTransition {
@@ -195,17 +194,58 @@ struct TimerPageView: View {
 
     // MARK: - Focus Decision Phase
     private var focusDecisionContent: some View {
-        VStack(spacing: 26) {
+        VStack(spacing: 24) {
             let areaName = model.activeRun?.areaName ?? "本轮"
             let projectName = model.activeRun?.projectName ?? ""
-            let fullTitle = projectName.isEmpty ? areaName : "\(areaName)（\(projectName)）"
-            PageHeading(
-                icon: "checkmark.circle.fill",
-                title: "专注时间已到",
-                subtitle: "\(fullTitle)已专注 \(DurationText.readable(model.currentFocusedSeconds))，稍作调整让大脑恢复精力。",
-                pulsesIcon: true
-            )
+            let fullTitle = projectName.isEmpty ? areaName : "\(areaName) · \(projectName)"
+            let areaColorHex = model.activeRun?.areaColorHex ?? "#0A84FF"
 
+            // Celebration Badge & Glowing Halo
+            VStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(Color(hex: areaColorHex).opacity(0.18))
+                        .frame(width: 86, height: 86)
+                        .blur(radius: 8)
+
+                    Circle()
+                        .fill(Color(hex: areaColorHex).opacity(0.12))
+                        .frame(width: 72, height: 72)
+
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 44))
+                        .foregroundStyle(Color(hex: areaColorHex))
+                        .symbolEffect(.bounce, value: model.confettiTrigger)
+                }
+
+                Text("🎉 专注达成！太棒了")
+                    .font(.system(size: 25, weight: .bold))
+
+                Text("\(fullTitle)已投入 \(DurationText.readable(model.currentFocusedSeconds))，稍作调整让大脑恢复精力。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+
+            // Quick Achievement Stats Cards
+            let todaySessions = FocusStatistics.sessions(
+                on: FocusStatistics.ledgerDay(of: Date(), dayStartHour: model.dayStartHour),
+                from: model.sessions,
+                dayStartHour: model.dayStartHour
+            )
+            let todayFocusSeconds = FocusStatistics.total(fromDaySessions: todaySessions) + model.currentFocusedSeconds
+            let streak = max(1, FocusStatistics.currentStreak(
+                from: model.sessions,
+                dayStartHour: model.dayStartHour
+            ))
+
+            HStack(spacing: 12) {
+                celebrationStatPill(icon: "hourglass", title: "本次投入", value: DurationText.readable(model.currentFocusedSeconds), color: Color(hex: areaColorHex))
+                celebrationStatPill(icon: "flame.fill", title: "连续打卡", value: "\(streak) 天", color: .orange)
+                celebrationStatPill(icon: "checkmark.circle.fill", title: "今日累计", value: DurationText.readable(todayFocusSeconds), color: .green)
+            }
+
+            // Area attribution menu
             Menu {
                 Section("更改本轮记录归属") {
                     ForEach(model.areas) { area in
@@ -233,12 +273,9 @@ struct TimerPageView: View {
             } label: {
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(Color(hex: model.activeRun?.areaColorHex ?? "#0A84FF"))
+                        .fill(Color(hex: areaColorHex))
                         .frame(width: 8, height: 8)
-                    let currentArea = model.activeRun?.areaName ?? ""
-                    let currentProject = model.activeRun?.projectName ?? ""
-                    let title = currentProject.isEmpty ? currentArea : "\(currentArea) · \(currentProject)"
-                    Text("当前记录：\(title)")
+                    Text("当前记录：\(fullTitle)")
                         .font(.subheadline.weight(.medium))
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.caption2.weight(.semibold))
@@ -253,26 +290,70 @@ struct TimerPageView: View {
             .fixedSize()
             .help("若选错领域或子项目，可在此更正")
 
-            HStack(spacing: 14) {
-                Button("开始休息 (\(model.restMinutes) 分钟)", systemImage: "cup.and.saucer.fill") {
-                    model.beginRest()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+            // Action Buttons
+            VStack(spacing: 12) {
+                HStack(spacing: 12) {
+                    Button {
+                        model.beginRest()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "cup.and.saucer.fill")
+                            Text("开始休息 (\(model.restMinutes) 分钟)")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
 
-                Button("再专注 5 分钟", systemImage: "plus.circle") {
-                    model.extendFocusByFiveMinutes()
+                    Button {
+                        model.triggerCelebration()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "sparkles")
+                                .foregroundStyle(.orange)
+                            Text("放彩带 🎊")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    .help("点击再次播放粒子庆祝彩带")
+
+                    Button("再专注 5 分钟", systemImage: "plus.circle") {
+                        model.extendFocusByFiveMinutes()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+
+                Button("结束本轮，不休息") { model.finishWithoutRest() }
+                    .buttonStyle(.plain)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 4)
             }
-
-            Button("结束本轮，不休息") { model.finishWithoutRest() }
-                .buttonStyle(.plain)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.top, 4)
         }
+        .padding(.vertical, 8)
+        .onAppear {
+            model.triggerCelebration()
+        }
+    }
+
+    private func celebrationStatPill(icon: String, title: String, value: String, color: Color) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                Text(value)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.primary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 
     // MARK: - Active Rest Phase

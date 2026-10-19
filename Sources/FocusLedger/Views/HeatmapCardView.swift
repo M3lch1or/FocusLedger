@@ -6,26 +6,48 @@ struct HeatmapCardView: View {
     @EnvironmentObject private var model: AppModel
     @State private var hoveredDay: HeatmapDay? = nil
 
+    private static let fullDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy年M月d日 · EEEE"
+        return formatter
+    }()
+
     private var currentYear: Int {
         Calendar.current.component(.year, from: model.statisticsDate)
     }
 
     private var heatmapData: HeatmapData {
-        FocusStatistics.calendarYearHeatmapData(
-            from: model.sessions,
+        let calendar = Calendar.current
+        let today = Date()
+        let key = HeatmapCacheKey(
             year: currentYear,
-            dayStartHour: model.dayStartHour,
-            today: Date()
+            today: FocusStatistics.ledgerDay(of: today, dayStartHour: model.dayStartHour, calendar: calendar),
+            calendar: calendar
         )
+        return model.cachedStatistics(for: key) {
+            FocusStatistics.calendarYearHeatmapData(
+                from: model.sessions,
+                year: currentYear,
+                dayStartHour: model.dayStartHour,
+                today: today,
+                calendar: calendar
+            )
+        }
     }
 
-    private var activeHoverOrSelectedDay: HeatmapDay? {
+    private struct HeatmapCacheKey: Hashable {
+        let year: Int
+        let today: Date
+        let calendar: Calendar
+    }
+
+    private func activeInspectorDay(in data: HeatmapData, selectedDate: Date) -> HeatmapDay? {
         if let hovered = hoveredDay {
             return hovered
         }
-        // Fallback to currently selected statistics date in heatmap
-        for week in heatmapData.weeks {
-            if let found = week.days.first(where: { !$0.isOutOfYear && Calendar.current.isDate($0.date, inSameDayAs: model.statisticsDate) }) {
+        for week in data.weeks {
+            if let found = week.days.first(where: { !$0.isOutOfYear && $0.date == selectedDate }) {
                 return found
             }
         }
@@ -34,6 +56,9 @@ struct HeatmapCardView: View {
 
     var body: some View {
         let data = heatmapData
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let selectedDate = calendar.startOfDay(for: model.statisticsDate)
 
         VStack(alignment: .leading, spacing: 16) {
             // MARK: - Header (只保留整年，去除多余切换)
@@ -132,8 +157,8 @@ struct HeatmapCardView: View {
                         .padding(.trailing, 2)
 
                         // Weeks Columns (All 52/53 weeks of the year)
-                        ForEach(Array(data.weeks.enumerated()), id: \.element.id) { index, week in
-                            let containsToday = week.days.contains { Calendar.current.isDateInToday($0.date) }
+                        ForEach(data.weeks) { week in
+                            let containsToday = week.days.contains { $0.date == today }
                             VStack(alignment: .leading, spacing: 3.5) {
                                 // Month Header Label
                                 if let month = week.monthLabel {
@@ -147,7 +172,11 @@ struct HeatmapCardView: View {
 
                                 // 7 Days in Week
                                 ForEach(week.days) { day in
-                                    tileView(for: day)
+                                    tileView(
+                                        for: day,
+                                        isSelected: day.date == selectedDate,
+                                        isToday: day.date == today
+                                    )
                                 }
                             }
                             .id(containsToday ? "todayWeek" : "week-\(week.id)")
@@ -163,7 +192,7 @@ struct HeatmapCardView: View {
             // MARK: - Interactive Inspection Bar & Legend
             HStack(alignment: .center) {
                 // Inspection Detail Strip
-                if let inspector = activeHoverOrSelectedDay {
+                if let inspector = activeInspectorDay(in: data, selectedDate: selectedDate) {
                     HStack(spacing: 8) {
                         Image(systemName: "hand.tap.fill")
                             .font(.system(size: 11))
@@ -192,7 +221,7 @@ struct HeatmapCardView: View {
                                 .foregroundStyle(.secondary)
                         }
 
-                        if Calendar.current.isDate(inspector.date, inSameDayAs: model.statisticsDate) {
+                        if inspector.date == selectedDate {
                             Text("正在查看此日统计")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(Color.brand)
@@ -241,44 +270,38 @@ struct HeatmapCardView: View {
 
     // MARK: - Tile Component
     @ViewBuilder
-    private func tileView(for day: HeatmapDay) -> some View {
+    private func tileView(for day: HeatmapDay, isSelected: Bool, isToday: Bool) -> some View {
         if day.isOutOfYear {
             Color.clear
                 .frame(width: 12, height: 12)
         } else {
-            let isSelected = Calendar.current.isDate(day.date, inSameDayAs: model.statisticsDate)
-            let isToday = Calendar.current.isDateInToday(day.date)
+            ZStack {
+                RoundedRectangle(cornerRadius: 2.5)
+                    .fill(fillColor(for: day))
+                    .frame(width: 12, height: 12)
 
-            Button {
+                // Today indicator dot
+                if isToday {
+                    Circle()
+                        .fill(day.level >= 2 ? Color.white : Color.brand)
+                        .frame(width: 3, height: 3)
+                }
+
+                // Selection Ring
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 2.5)
+                        .strokeBorder(Color.primary, lineWidth: 1.6)
+                        .frame(width: 12, height: 12)
+                        .shadow(color: Color.primary.opacity(0.35), radius: 2)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
                 guard !day.isFuture else { return }
                 withAnimation(.snappy(duration: 0.25)) {
                     model.statisticsDate = day.date
                 }
-            } label: {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 2.5)
-                        .fill(fillColor(for: day))
-                        .frame(width: 12, height: 12)
-
-                    // Today indicator dot
-                    if isToday {
-                        Circle()
-                            .fill(day.level >= 2 ? Color.white : Color.brand)
-                            .frame(width: 3, height: 3)
-                    }
-
-                    // Selection Ring
-                    if isSelected {
-                        RoundedRectangle(cornerRadius: 2.5)
-                            .strokeBorder(Color.primary, lineWidth: 1.6)
-                            .frame(width: 12, height: 12)
-                            .shadow(color: Color.primary.opacity(0.35), radius: 2)
-                    }
-                }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .disabled(day.isFuture)
             .onHover { isHovered in
                 hoveredDay = isHovered ? day : nil
             }
@@ -355,10 +378,7 @@ struct HeatmapCardView: View {
     }
 
     private func formattedFullDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "yyyy年M月d日 · EEEE"
-        return formatter.string(from: date)
+        Self.fullDateFormatter.string(from: date)
     }
 
     private func tooltipText(for day: HeatmapDay) -> String {

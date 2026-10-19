@@ -768,6 +768,34 @@ private func session(
     #expect(lastWeek.days[6].isOutOfYear == true)
 }
 
+@Test func fastCurrentStreakCalculation() {
+    let calendar = utcCalendar()
+    let areaID = UUID()
+    let today = moment(2026, 10, 18, 12, calendar: calendar)
+
+    // Consecutive sessions on Oct 16, 17, 18
+    let s1 = session(areaID: areaID, startingAt: moment(2026, 10, 16, 10, calendar: calendar), minutes: 60)
+    let s2 = session(areaID: areaID, startingAt: moment(2026, 10, 17, 10, calendar: calendar), minutes: 60)
+    let s3 = session(areaID: areaID, startingAt: moment(2026, 10, 18, 10, calendar: calendar), minutes: 60)
+
+    let streak = FocusStatistics.currentStreak(
+        from: [s1, s2, s3],
+        dayStartHour: 4,
+        today: today,
+        calendar: calendar
+    )
+    #expect(streak == 3)
+
+    // If today has no focus, but yesterday (Oct 17) did, streak is still maintained (2 days)
+    let streakYesterday = FocusStatistics.currentStreak(
+        from: [s1, s2],
+        dayStartHour: 4,
+        today: today,
+        calendar: calendar
+    )
+    #expect(streakYesterday == 2)
+}
+
 
 
 

@@ -5,42 +5,9 @@ struct RootView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: $model.selectedPage) {
-                Label {
-                    Text("计时")
-                } icon: {
-                    Image(systemName: "timer").foregroundStyle(Color.brand)
-                }
-                .tag(AppModel.Page.timer)
-                Label {
-                    Text("每日统计")
-                } icon: {
-                    Image(systemName: "chart.bar.xaxis").foregroundStyle(.purple)
-                }
-                .tag(AppModel.Page.statistics)
-                Label {
-                    Text("领域")
-                } icon: {
-                    Image(systemName: "square.grid.2x2").foregroundStyle(.orange)
-                }
-                .tag(AppModel.Page.areas)
-            }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200)
-            .safeAreaInset(edge: .bottom) {
-                SidebarFooterThemeView()
-            }
+            LedgerSidebar(navigation: model.navigation)
         } detail: {
-            Group {
-                switch model.selectedPage {
-                case .timer:
-                    TimerPageView()
-                case .statistics:
-                    StatisticsView()
-                case .areas:
-                    AreasView()
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            LedgerPages(navigation: model.navigation)
         }
         .sheet(isPresented: $model.isShowingManualEntry) {
             ManualSessionSheet(initialDate: model.statisticsDate)
@@ -54,5 +21,67 @@ struct RootView: View {
         } message: {
             Text(model.errorMessage ?? "未知错误")
         }
+        .overlay {
+            ConfettiView(trigger: $model.confettiTrigger)
+        }
+        .overlay {
+            ToastHUDView(toast: model.currentToast)
+        }
+    }
+}
+
+/// Only the navigation hosts observe selection. Ledger pages keep their state
+/// without subscribing to navigation changes through the shared app model.
+private struct LedgerSidebar: View {
+    @ObservedObject var navigation: PageNavigation
+
+    var body: some View {
+        List(selection: $navigation.selectedPage) {
+            row("计时", image: "timer", color: .brand, page: .timer)
+            row("每日统计", image: "chart.bar.xaxis", color: .purple, page: .statistics)
+            row("领域", image: "square.grid.2x2", color: .orange, page: .areas)
+        }
+        .navigationSplitViewColumnWidth(min: 180, ideal: 200)
+        .safeAreaInset(edge: .bottom) {
+            SidebarFooterThemeView()
+        }
+    }
+
+    private func row(_ title: String, image: String, color: Color, page: AppModel.Page) -> some View {
+        Label {
+            Text(title)
+        } icon: {
+            Image(systemName: image).foregroundStyle(color)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        // Handle the row tap directly instead of waiting for List's selection
+        // delivery. The binding still supports keyboard and accessibility input.
+        .simultaneousGesture(TapGesture().onEnded {
+            if navigation.selectedPage != page { navigation.selectedPage = page }
+        })
+        .tag(page)
+    }
+}
+
+private struct LedgerPages: View {
+    @ObservedObject var navigation: PageNavigation
+
+    var body: some View {
+        ZStack {
+            TimerPageView()
+                .opacity(navigation.selectedPage == .timer ? 1 : 0)
+                .allowsHitTesting(navigation.selectedPage == .timer)
+
+            StatisticsView()
+                .opacity(navigation.selectedPage == .statistics ? 1 : 0)
+                .allowsHitTesting(navigation.selectedPage == .statistics)
+
+            AreasView()
+                .opacity(navigation.selectedPage == .areas ? 1 : 0)
+                .allowsHitTesting(navigation.selectedPage == .areas)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .navigationTitle(navigation.selectedPage.title)
     }
 }

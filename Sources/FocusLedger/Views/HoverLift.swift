@@ -17,3 +17,17 @@ private struct HoverLift: ViewModifier {
             .onHover { hovering = $0 }
     }
 }
+
+/// 按钮点击时的弹性物理微反馈
+struct BouncyButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.965 : 1.0)
+            .opacity(configuration.isPressed ? 0.92 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.62), value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == BouncyButtonStyle {
+    static var bouncy: BouncyButtonStyle { BouncyButtonStyle() }
+}

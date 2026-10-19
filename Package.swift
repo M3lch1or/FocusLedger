@@ -18,5 +18,9 @@ let package = Package(
             name: "FocusLedgerCoreTests",
             dependencies: ["FocusLedgerCore"]
         ),
+        .testTarget(
+            name: "FocusLedgerTests",
+            dependencies: ["FocusLedger", "FocusLedgerCore"]
+        ),
     ]
 )

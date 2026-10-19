@@ -12,6 +12,21 @@ struct StatisticsView: View {
     /// Everything the page shows, derived from one filter pass over the
     /// session history per body evaluation.
     private var dayStats: DayStats {
+        let key = DayStatsCacheKey(
+            day: Calendar.current.startOfDay(for: model.statisticsDate),
+            granularity: chartGranularity,
+            calendar: .current
+        )
+        return model.cachedStatistics(for: key) { computeDayStats() }
+    }
+
+    private struct DayStatsCacheKey: Hashable {
+        let day: Date
+        let granularity: ChartGranularity
+        let calendar: Calendar
+    }
+
+    private func computeDayStats() -> DayStats {
         let daily = FocusStatistics.sessions(
             on: model.statisticsDate,
             from: model.sessions,
@@ -20,13 +35,15 @@ struct StatisticsView: View {
         let summaries = (chartGranularity == .detailed)
             ? FocusStatistics.projectWorkSummaries(fromDaySessions: daily, areas: model.areas)
             : FocusStatistics.workSummaries(fromDaySessions: daily)
+        let focusSeconds = FocusStatistics.total(fromDaySessions: daily)
+        let restSeconds = FocusStatistics.restTotal(fromDaySessions: daily)
         return DayStats(
             sessions: daily,
             summaries: summaries,
             detailSummaries: FocusStatistics.areaDetailSummaries(fromDaySessions: daily, areas: model.areas),
-            focusSeconds: FocusStatistics.total(fromDaySessions: daily),
-            restSeconds: FocusStatistics.restTotal(fromDaySessions: daily),
-            workSeconds: FocusStatistics.workTotal(fromDaySessions: daily),
+            focusSeconds: focusSeconds,
+            restSeconds: restSeconds,
+            workSeconds: focusSeconds + restSeconds,
             hourlyBuckets: FocusStatistics.hourlyTotals(
                 fromDaySessions: daily,
                 on: model.statisticsDate,
@@ -122,7 +139,6 @@ struct StatisticsView: View {
                 }
             }
         }
-        .navigationTitle("每日统计")
         .onAppear {
             model.statisticsDate = FocusStatistics.ledgerDay(
                 of: Date(), dayStartHour: model.dayStartHour

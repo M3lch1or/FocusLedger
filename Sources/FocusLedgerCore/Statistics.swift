@@ -91,6 +91,19 @@ public enum FocusStatistics {
     public static let restCategoryID = "rest"
     public static let restColorHex = "#34C759"
 
+    /// Preserves history order and computes calendar boundaries only once.
+    public static func sessions(
+        inLedgerMonthContaining day: Date,
+        from sessions: [FocusSession],
+        dayStartHour: Int,
+        calendar: Calendar = .current
+    ) -> [FocusSession] {
+        guard let month = calendar.dateInterval(of: .month, for: day),
+              let start = calendar.date(byAdding: .hour, value: dayStartHour, to: month.start),
+              let end = calendar.date(byAdding: .hour, value: dayStartHour, to: month.end) else { return [] }
+        return sessions.filter { $0.startedAt >= start && $0.startedAt < end }
+    }
+
     /// The day a moment is accounted to, normalized to that day's midnight.
     ///
     /// A moment before the boundary hour is accounted to the previous day, so at
@@ -826,6 +839,43 @@ public enum FocusStatistics {
             currentStreak: currentStreak,
             longestStreak: longestStreak
         )
+    }
+
+    /// Fast O(N) calculation of current consecutive daily streak ending today or yesterday.
+    public static func currentStreak(
+        from sessions: [FocusSession],
+        dayStartHour: Int,
+        today: Date = Date(),
+        calendar: Calendar = Calendar.current
+    ) -> Int {
+        let todayLedgerDay = ledgerDay(of: today, dayStartHour: dayStartHour, calendar: calendar)
+        var dailyFocusMap: [Date: TimeInterval] = [:]
+        for session in sessions where session.focusedSeconds > 0 {
+            let day = ledgerDay(of: session.startedAt, dayStartHour: dayStartHour, calendar: calendar)
+            dailyFocusMap[day, default: 0] += session.focusedSeconds
+        }
+
+        let todayHasFocus = (dailyFocusMap[todayLedgerDay] ?? 0) > 0
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: todayLedgerDay) ?? todayLedgerDay
+        let yesterdayHasFocus = (dailyFocusMap[yesterday] ?? 0) > 0
+
+        var currentStreak = 0
+        if todayHasFocus {
+            var cursor = todayLedgerDay
+            while (dailyFocusMap[cursor] ?? 0) > 0 {
+                currentStreak += 1
+                guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+                cursor = prev
+            }
+        } else if yesterdayHasFocus {
+            var cursor = yesterday
+            while (dailyFocusMap[cursor] ?? 0) > 0 {
+                currentStreak += 1
+                guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+                cursor = prev
+            }
+        }
+        return currentStreak
     }
 }
 

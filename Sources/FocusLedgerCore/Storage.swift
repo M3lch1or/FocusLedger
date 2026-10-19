@@ -44,7 +44,6 @@ public struct JSONAppDataStore: AppDataStoring, Sendable {
 private extension JSONEncoder {
     static var focusLedger: JSONEncoder {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .secondsSince1970
         return encoder
     }

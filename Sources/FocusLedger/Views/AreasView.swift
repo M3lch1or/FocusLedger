@@ -64,24 +64,41 @@ struct AreasView: View {
     @State private var pendingProjects: [String] = []
 
     // MARK: - Scoped Sessions & Stats
-    private func filterSessions(for scope: StatisticsTimeScope) -> [FocusSession] {
-        let dayStartHour = model.data.dayStartHour
-        let calendar = Calendar.current
+    private struct ScopedCacheKey: Hashable {
+        let scope: StatisticsTimeScope
+        let calendar: Calendar
+    }
 
-        switch scope {
-        case .allTime:
-            return model.sessions
-        case .month(let ym):
-            return model.sessions.filter { session in
-                let ledgerDay = FocusStatistics.ledgerDay(
-                    of: session.startedAt,
-                    dayStartHour: dayStartHour,
+    private func filterSessions(for scope: StatisticsTimeScope) -> [FocusSession] {
+        let calendar = Calendar.current
+        return model.cachedStatistics(for: ScopedCacheKey(scope: scope, calendar: calendar)) {
+            switch scope {
+            case .allTime:
+                return model.sessions
+            case .month(let ym):
+                guard let day = calendar.date(from: DateComponents(year: ym.year, month: ym.month, day: 1)) else {
+                    return []
+                }
+                return FocusStatistics.sessions(
+                    inLedgerMonthContaining: day,
+                    from: model.sessions,
+                    dayStartHour: model.dayStartHour,
                     calendar: calendar
                 )
-                let comps = calendar.dateComponents([.year, .month], from: ledgerDay)
-                return comps.year == ym.year && comps.month == ym.month
             }
         }
+    }
+
+    private enum AggregateKind: Hashable { case areas, projects, months, subtitle }
+    private struct AggregateCacheKey: Hashable {
+        let kind: AggregateKind
+        let scope: StatisticsTimeScope
+        let calendar: Calendar
+        let currentMonth: YearMonth
+    }
+
+    private func aggregateKey(_ kind: AggregateKind) -> AggregateCacheKey {
+        AggregateCacheKey(kind: kind, scope: timeScope, calendar: .current, currentMonth: .current)
     }
 
     @AppStorage("areasChartGranularity") private var areasGranularity: ChartGranularity = .overview
@@ -110,6 +127,10 @@ struct AreasView: View {
     }
 
     private var projectStatsList: [DetailedProjectStatItem] {
+        model.cachedStatistics(for: aggregateKey(.projects)) { computeProjectStats() }
+    }
+
+    private func computeProjectStats() -> [DetailedProjectStatItem] {
         let scoped = filterSessions(for: timeScope)
         let totalScopedSeconds = scoped.reduce(0) { $0 + $1.focusedSeconds }
 
@@ -165,6 +186,10 @@ struct AreasView: View {
     }
 
     private var areaStatsList: [AreaStatItem] {
+        model.cachedStatistics(for: aggregateKey(.areas)) { computeAreaStats() }
+    }
+
+    private func computeAreaStats() -> [AreaStatItem] {
         let scoped = filterSessions(for: timeScope)
         let totalScopedSeconds = scoped.reduce(0) { $0 + $1.focusedSeconds }
 
@@ -254,6 +279,10 @@ struct AreasView: View {
     }
 
     private var otherHistoricalMonths: [YearMonth] {
+        model.cachedStatistics(for: aggregateKey(.months)) { computeHistoricalMonths() }
+    }
+
+    private func computeHistoricalMonths() -> [YearMonth] {
         let dayStartHour = model.data.dayStartHour
         let calendar = Calendar.current
         let currentYM = YearMonth.current
@@ -288,7 +317,6 @@ struct AreasView: View {
             .padding(.horizontal, 24)
             .padding(.vertical, 20)
         }
-        .navigationTitle("领域")
         .alert(
             "删除领域",
             isPresented: Binding(
@@ -827,6 +855,10 @@ struct AreasView: View {
     }
 
     private var scopeSubtitleText: String {
+        model.cachedStatistics(for: aggregateKey(.subtitle)) { computeScopeSubtitle() }
+    }
+
+    private func computeScopeSubtitle() -> String {
         let scoped = filterSessions(for: timeScope)
         let totalScoped = scoped.reduce(0) { $0 + $1.focusedSeconds }
         let count = scoped.count

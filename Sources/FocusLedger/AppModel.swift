@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import FocusLedgerCore
 import Foundation
+import SwiftUI
 import UserNotifications
 
 @MainActor
@@ -10,13 +11,30 @@ final class AppModel: ObservableObject {
         case timer
         case statistics
         case areas
+
+        var title: String {
+            switch self {
+            case .timer: return "计时"
+            case .statistics: return "每日统计"
+            case .areas: return "领域"
+            }
+        }
     }
 
     @Published private(set) var data: AppData
-    @Published var selectedPage: Page = .timer
+    /// Navigation changes must not invalidate every observer of the ledger.
+    let navigation = PageNavigation()
+    var selectedPage: Page {
+        get { navigation.selectedPage }
+        set { navigation.selectedPage = newValue }
+    }
     @Published var statisticsDate = Date()
     @Published var errorMessage: String?
     @Published var isShowingManualEntry = false
+
+    // MARK: - Micro-Interactions & Delights
+    @Published var confettiTrigger: Int = 0
+    @Published var currentToast: ToastMessage? = nil
 
     private static let themeStorageKey = "focusledger.appearance.theme"
     @Published var theme: AppTheme {
@@ -30,7 +48,26 @@ final class AppModel: ObservableObject {
     let clock = Clock()
 
     private let store: any AppDataStoring
-    private let saveQueue = DispatchQueue(label: "focus-ledger.save", qos: .utility)
+    private var statisticsCache: [AnyHashable: Any] = [:]
+    private lazy var dataWriter = CoalescingAppDataWriter(store: store) { [weak self] error in
+        Task { @MainActor [weak self] in
+            self?.errorMessage = "无法保存本地数据：\(error.localizedDescription)"
+        }
+    }
+
+    /// Keys include the requested range and calendar. Data edits invalidate all
+    /// derived values; navigation, hovering and toast updates reuse them.
+    func cachedStatistics<Key: Hashable, Value>(for key: Key, compute: () -> Value) -> Value {
+        if let cached = statisticsCache[AnyHashable(key)] as? Value { return cached }
+        let value = compute()
+        if statisticsCache.count >= 64 { statisticsCache.removeAll(keepingCapacity: true) }
+        statisticsCache[AnyHashable(key)] = value
+        return value
+    }
+
+    func flushPendingSaves() {
+        dataWriter.flush()
+    }
 
     init(store: any AppDataStoring = JSONAppDataStore()) {
         self.store = store
@@ -71,6 +108,7 @@ final class AppModel: ObservableObject {
     var selectedAreaID: UUID? {
         get { data.selectedAreaID }
         set {
+            guard newValue != data.selectedAreaID else { return }
             data.selectedAreaID = newValue
             normalizeSelection()
             persist()
@@ -80,6 +118,7 @@ final class AppModel: ObservableObject {
     var selectedProjectID: UUID? {
         get { data.selectedProjectID }
         set {
+            guard newValue != data.selectedProjectID else { return }
             data.selectedProjectID = newValue
             persist()
         }
@@ -88,7 +127,9 @@ final class AppModel: ObservableObject {
     var focusMinutes: Int {
         get { data.focusMinutes }
         set {
-            data.focusMinutes = min(240, max(1, newValue))
+            let minutes = min(240, max(1, newValue))
+            guard minutes != data.focusMinutes else { return }
+            data.focusMinutes = minutes
             persist()
         }
     }
@@ -96,7 +137,9 @@ final class AppModel: ObservableObject {
     var restMinutes: Int {
         get { data.restMinutes }
         set {
-            data.restMinutes = min(120, max(1, newValue))
+            let minutes = min(120, max(1, newValue))
+            guard minutes != data.restMinutes else { return }
+            data.restMinutes = minutes
             persist()
         }
     }
@@ -250,10 +293,11 @@ final class AppModel: ObservableObject {
     func updateArea(_ area: FocusArea, name: String, colorHex: String) {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty,
-              let index = data.areas.firstIndex(where: { $0.id == area.id }) else { return }
+              let index = data.areas.firstIndex(where: { $0.id == area.id }),
+              data.areas[index].name != cleanName || data.areas[index].colorHex != colorHex else { return }
         data.areas[index].name = cleanName
         data.areas[index].colorHex = colorHex
-        persist()
+        persist(coalescing: true)
     }
 
     func deleteArea(_ area: FocusArea) {
@@ -345,6 +389,7 @@ final class AppModel: ObservableObject {
     func deleteSession(id: UUID) {
         data.sessions.removeAll { $0.id == id }
         persist()
+        showToast(icon: "trash.fill", title: "专注记录已删除", tint: .red)
     }
 
     /// Adds a manually backfilled focus session.
@@ -377,6 +422,14 @@ final class AppModel: ObservableObject {
         data.sessions.append(session)
         statisticsDate = FocusStatistics.ledgerDay(of: startedAt, dayStartHour: data.dayStartHour)
         persist()
+        triggerCelebration()
+        let projectSuffix = (project?.name.isEmpty == false) ? " · \(project!.name)" : ""
+        showToast(
+            icon: "checkmark.circle.fill",
+            title: "已成功补录专注记录",
+            subtitle: "\(area.name)\(projectSuffix) · \(DurationText.readable(focusedSeconds))",
+            tint: Color(hex: area.colorHex)
+        )
         return session
     }
 
@@ -459,6 +512,12 @@ final class AppModel: ObservableObject {
         persist()
         NotificationService.requestAuthorization()
         scheduleCurrentNotification()
+        showToast(
+            icon: "brain.head.profile",
+            title: "进入心流专注",
+            subtitle: "\(area.name) · \(project.name) (\(data.focusMinutes) 分钟)",
+            tint: Color(hex: area.colorHex)
+        )
     }
 
     func pause() {
@@ -519,6 +578,7 @@ final class AppModel: ObservableObject {
         guard let run = data.activeRun, run.phase == .awaitingFocusDecision else { return }
         let sessionID = recordFocusSession(run: run, completed: true, endedAt: Date(), includeZero: true)
         enterRest(closing: run, focusSessionID: sessionID)
+        showToast(icon: "cup.and.saucer.fill", title: "休息调节已开始", subtitle: "离开屏幕，放松身心", tint: .green)
     }
 
     func finishWithoutRest() {
@@ -527,6 +587,13 @@ final class AppModel: ObservableObject {
         data.activeRun = nil
         NotificationService.cancelTimerNotification()
         persist()
+        triggerCelebration()
+        showToast(
+            icon: "checkmark.seal.fill",
+            title: "本轮专注圆满达成",
+            subtitle: "\(run.areaName) · 记录已入账",
+            tint: Color.brand
+        )
     }
 
     func startNextFocus() {
@@ -638,12 +705,25 @@ final class AppModel: ObservableObject {
             data.activeRun = run
             persist()
             showTimerPage()
+            triggerCelebration()
+            showToast(
+                icon: "checkmark.seal.fill",
+                title: "专注时间到！太棒了 🎉",
+                subtitle: "\(run.areaName) 专注圆满完成",
+                tint: .orange
+            )
         case .resting:
             recordRest(run: run, endedAt: run.targetEndAt)
             run.phase = .awaitingRestDecision
             data.activeRun = run
             persist()
             showTimerPage()
+            showToast(
+                icon: "sparkles",
+                title: "休息结束",
+                subtitle: "精力已充分恢复，随时开启下一轮",
+                tint: .green
+            )
         default:
             break
         }
@@ -756,17 +836,29 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func persist() {
-        // Encoding and writing the whole history happens off the main thread;
-        // the serial queue keeps write order identical to call order.
-        let snapshot = data
-        let store = self.store
-        saveQueue.async { [weak self] in
-            do {
-                try store.save(snapshot)
-            } catch {
-                Task { @MainActor [weak self] in
-                    self?.errorMessage = "无法保存本地数据：\(error.localizedDescription)"
+    private func persist(coalescing: Bool = false) {
+        statisticsCache.removeAll(keepingCapacity: true)
+        dataWriter.save(data, immediately: !coalescing)
+    }
+
+    // MARK: - Micro-Interactions & Delights
+
+    func triggerCelebration() {
+        confettiTrigger += 1
+        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+    }
+
+    func showToast(icon: String, title: String, subtitle: String? = nil, tint: Color = Color.brand) {
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.72)) {
+            currentToast = ToastMessage(icon: icon, title: title, subtitle: subtitle, tint: tint)
+        }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            if self.currentToast?.title == title {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    self.currentToast = nil
                 }
             }
         }
