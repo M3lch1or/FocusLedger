@@ -113,9 +113,9 @@ struct StatisticsView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     headerSection
 
-                    metricsSection(stats)
-
                     HeatmapCardView()
+
+                    metricsSection(stats)
 
                     if stats.summaries.isEmpty {
                         emptyStateView
