@@ -675,18 +675,16 @@ private func session(
 }
 
 @Test func heatmapLevelMapping() {
-    #expect(FocusStatistics.heatmapLevel(for: 0) == 0)
     #expect(FocusStatistics.heatmapLevel(for: -10) == 0)
-    #expect(FocusStatistics.heatmapLevel(for: 1) == 1) // 1s
-    #expect(FocusStatistics.heatmapLevel(for: 7199) == 1) // < 2h
-    #expect(FocusStatistics.heatmapLevel(for: 7200) == 2) // 2h
-    #expect(FocusStatistics.heatmapLevel(for: 14399) == 2) // < 4h
-    #expect(FocusStatistics.heatmapLevel(for: 14400) == 3) // 4h
-    #expect(FocusStatistics.heatmapLevel(for: 21599) == 3) // < 6h
-    #expect(FocusStatistics.heatmapLevel(for: 21600) == 4) // 6h
-    #expect(FocusStatistics.heatmapLevel(for: 28799) == 4) // < 8h
-    #expect(FocusStatistics.heatmapLevel(for: 28800) == 5) // 8h
-    #expect(FocusStatistics.heatmapLevel(for: 36000) == 5) // > 8h
+    #expect(FocusStatistics.heatmapLevel(for: 0) == 0)
+    #expect(FocusStatistics.heatmapLevel(for: 1) == 1)
+    #expect(FocusStatistics.heatmapLevel(for: 14_399) == 1)
+    #expect(FocusStatistics.heatmapLevel(for: 14_400) == 2)
+    #expect(FocusStatistics.heatmapLevel(for: 17_999) == 2)
+    #expect(FocusStatistics.heatmapLevel(for: 18_000) == 2)
+    #expect(FocusStatistics.heatmapLevel(for: 25_199) == 2)
+    #expect(FocusStatistics.heatmapLevel(for: 25_200) == 3)
+    #expect(FocusStatistics.heatmapLevel(for: 36_000) == 3)
 }
 
 @Test func heatmapDataGenerationAndStreaks() {
@@ -725,7 +723,7 @@ private func session(
     let lastWeek = data.weeks.last!
     let sundayDay = lastWeek.days[6]
     #expect(sundayDay.weekdayIndex == 6)
-    #expect(sundayDay.level == 2) // 130 mins = 7800s, in 2h~4h range -> level 2
+    #expect(sundayDay.level == 1) // 130 minutes is below 4h.
     #expect(sundayDay.totalWorkSeconds == 130 * 60)
     #expect(sundayDay.sessionCount == 1)
 }
@@ -735,9 +733,9 @@ private func session(
     let areaID = UUID()
     let today = moment(2026, 10, 18, 12, calendar: calendar)
 
-    let s1 = session(areaID: areaID, startingAt: moment(2026, 1, 1, 10, calendar: calendar), minutes: 150) // 2.5h -> level 2
-    let s2 = session(areaID: areaID, startingAt: moment(2026, 5, 20, 14, calendar: calendar), minutes: 300) // 5h -> level 3
-    let s3 = session(areaID: areaID, startingAt: moment(2026, 10, 18, 9, calendar: calendar), minutes: 500) // 8.3h -> level 5
+    let s1 = session(areaID: areaID, startingAt: moment(2026, 1, 1, 10, calendar: calendar), minutes: 150) // 2.5h -> level 1
+    let s2 = session(areaID: areaID, startingAt: moment(2026, 5, 20, 14, calendar: calendar), minutes: 300) // 5h -> level 2
+    let s3 = session(areaID: areaID, startingAt: moment(2026, 10, 18, 9, calendar: calendar), minutes: 500) // 8.3h -> level 3
 
     let yearData = FocusStatistics.calendarYearHeatmapData(
         from: [s1, s2, s3],
@@ -757,7 +755,7 @@ private func session(
     #expect(firstWeek.days[1].isOutOfYear == true) // Dec 30
     #expect(firstWeek.days[2].isOutOfYear == true) // Dec 31
     #expect(firstWeek.days[3].isOutOfYear == false) // Jan 1
-    #expect(firstWeek.days[3].level == 2) // 150m in 2h~4h -> level 2
+    #expect(firstWeek.days[3].level == 1) // 150 minutes is below 4h.
 
     // Last week: 2026-12-31 is Thursday (index 3). Fri(4), Sat(5), Sun(6) must be out of year.
     let lastWeek = yearData.weeks.last!
@@ -778,7 +776,7 @@ private func session(
     restOnly.restedSeconds = 20 * 60
     var beforeBoundary = session(areaID: areaID, startingAt: moment(2026, 10, 18, 3, calendar: calendar), minutes: 15)
     beforeBoundary.restedSeconds = 5 * 60
-    var focusAndRest = session(areaID: areaID, startingAt: moment(2026, 10, 18, 8, calendar: calendar), minutes: 100)
+    var focusAndRest = session(areaID: areaID, startingAt: moment(2026, 10, 18, 8, calendar: calendar), minutes: 220)
     focusAndRest.restedSeconds = 20 * 60
     var zeroRest = session(areaID: areaID, startingAt: moment(2026, 10, 18, 10, calendar: calendar), minutes: 10)
     zeroRest.restedSeconds = 0
@@ -786,8 +784,8 @@ private func session(
     future.restedSeconds = 60 * 60
     let sessions = [legacy, restOnly, beforeBoundary, focusAndRest, zeroRest, future]
     let daily = FocusStatistics.sessions(on: today, from: sessions, dayStartHour: 4, calendar: calendar)
-    #expect(FocusStatistics.total(fromDaySessions: daily) == 110 * 60)
-    #expect(FocusStatistics.workTotal(fromDaySessions: daily) == 130 * 60)
+    #expect(FocusStatistics.total(fromDaySessions: daily) == 230 * 60)
+    #expect(FocusStatistics.workTotal(fromDaySessions: daily) == 250 * 60)
 
     let heatmaps = [
         FocusStatistics.heatmapData(from: sessions, endingOn: today, weeksCount: 2, dayStartHour: 4, calendar: calendar),
@@ -797,11 +795,11 @@ private func session(
         let days = data.weeks.flatMap(\.days)
         let current = days.first { $0.date == calendar.startOfDay(for: today) }!
         #expect(current.totalWorkSeconds == FocusStatistics.workTotal(fromDaySessions: daily))
-        #expect(current.level == 2) // Rest lifts 110 minutes of focus over the 2h threshold.
+        #expect(current.level == 2) // Rest lifts 230 minutes of focus over the 4h threshold.
         #expect(current.sessionCount == 2)
         let previous = days.first { $0.date == moment(2026, 10, 17, 0, calendar: calendar) }!
         #expect(previous.totalWorkSeconds == 40 * 60)
-        #expect(data.totalWorkSeconds == 230 * 60)
+        #expect(data.totalWorkSeconds == 350 * 60)
         #expect(data.activeDays == 3)
         #expect(data.currentStreak == 3)
         #expect(data.longestStreak == 3)
@@ -839,3 +837,49 @@ private func session(
 
 
 
+
+@Test func monthlyWorkSummaryAveragesOnlyDaysWithPositiveWork() {
+    let calendar = utcCalendar()
+    let areaID = UUID()
+    var first = session(areaID: areaID, startingAt: moment(2026, 10, 1, 9, calendar: calendar), minutes: 60)
+    first.restedSeconds = 20 * 60
+    var later = session(areaID: areaID, startingAt: moment(2026, 10, 17, 9, calendar: calendar), minutes: 100)
+    later.restedSeconds = 20 * 60
+    let sameDay = session(areaID: areaID, startingAt: moment(2026, 10, 1, 14, calendar: calendar), minutes: 60)
+    var restOnly = session(areaID: areaID, startingAt: moment(2026, 10, 6, 9, calendar: calendar), minutes: 0)
+    restOnly.restedSeconds = 40 * 60
+    let zeroDay = session(areaID: areaID, startingAt: moment(2026, 10, 8, 9, calendar: calendar), minutes: 0)
+    let previousMonth = session(areaID: areaID, startingAt: moment(2026, 9, 30, 9, calendar: calendar), minutes: 300)
+    let futureDay = session(areaID: areaID, startingAt: moment(2026, 10, 20, 9, calendar: calendar), minutes: 300)
+    let summary = FocusStatistics.currentMonthWorkSummary(
+        from: [first, later, sameDay, restOnly, zeroDay, previousMonth, futureDay], dayStartHour: 5,
+        today: moment(2026, 10, 19, 12, calendar: calendar), calendar: calendar
+    )
+    #expect(summary.totalWorkSeconds == 300 * 60)
+    #expect(summary.elapsedDays == 19)
+    #expect(summary.workingDays == 3)
+    #expect(summary.averageDailyWorkSeconds == 100 * 60)
+}
+
+@Test func monthlyWorkSummaryUsesLedgerMonthAtYearBoundaryAndHandlesEmptyDays() {
+    let calendar = utcCalendar()
+    let areaID = UUID()
+    var lateNight = session(areaID: areaID, startingAt: moment(2027, 1, 1, 3, calendar: calendar), minutes: 45)
+    lateNight.restedSeconds = 15 * 60
+    let nextMonth = session(areaID: areaID, startingAt: moment(2027, 1, 1, 6, calendar: calendar), minutes: 120)
+    let summary = FocusStatistics.currentMonthWorkSummary(
+        from: [lateNight, nextMonth], dayStartHour: 5,
+        today: moment(2027, 1, 1, 4, calendar: calendar), calendar: calendar
+    )
+    #expect(summary.totalWorkSeconds == 3600)
+    #expect(summary.elapsedDays == 31)
+    #expect(summary.workingDays == 1)
+    #expect(summary.averageDailyWorkSeconds == 3600)
+    let empty = FocusStatistics.currentMonthWorkSummary(
+        from: [], dayStartHour: 5, today: moment(2024, 2, 29, 12, calendar: calendar), calendar: calendar
+    )
+    #expect(empty.totalWorkSeconds == 0)
+    #expect(empty.elapsedDays == 29)
+    #expect(empty.workingDays == 0)
+    #expect(empty.averageDailyWorkSeconds == 0)
+}

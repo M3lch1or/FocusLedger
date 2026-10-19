@@ -302,9 +302,6 @@ struct StatisticsView: View {
                 .labelsHidden()
                 .frame(width: 150)
 
-                Text("共 \(stats.summaries.count) 项\(chartGranularity == .detailed ? "子项" : "大类")")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             HStack(spacing: 32) {
@@ -414,9 +411,6 @@ struct StatisticsView: View {
                 Label("时间段分布", systemImage: "waveform.path.ecg")
                     .font(.title2.bold())
                 Spacer()
-                Text("每列代表一小时 · 还原全天专注节奏")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 12) {

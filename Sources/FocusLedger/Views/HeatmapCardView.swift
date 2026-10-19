@@ -1,7 +1,7 @@
 import FocusLedgerCore
 import SwiftUI
 
-/// GitHub 风格的自然年（1月至12月）工作时间热力图组件（按 0h, 2h, 4h, 6h, 8h 分级）
+/// GitHub 风格的自然年（1月至12月）工作时间热力图组件（按 0h, 0–4h, 4–7h, 7h+ 分级）
 struct HeatmapCardView: View {
     @EnvironmentObject private var model: AppModel
     @State private var hoveredDay: HeatmapDay? = nil
@@ -42,6 +42,22 @@ struct HeatmapCardView: View {
         let calendar: Calendar
     }
 
+    private struct MonthlyCacheKey: Hashable {
+        let today: Date
+        let calendar: Calendar
+    }
+
+    private var monthlyWork: MonthlyWorkSummary {
+        let calendar = Calendar.current
+        let now = Date()
+        let day = FocusStatistics.ledgerDay(of: now, dayStartHour: model.dayStartHour, calendar: calendar)
+        return model.cachedStatistics(for: MonthlyCacheKey(today: day, calendar: calendar)) {
+            FocusStatistics.currentMonthWorkSummary(
+                from: model.sessions, dayStartHour: model.dayStartHour, today: now, calendar: calendar
+            )
+        }
+    }
+
     private func activeInspectorDay(in data: HeatmapData, selectedDate: Date) -> HeatmapDay? {
         if let hovered = hoveredDay {
             return hovered
@@ -56,6 +72,7 @@ struct HeatmapCardView: View {
 
     var body: some View {
         let data = heatmapData
+        let month = monthlyWork
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
         let selectedDate = calendar.startOfDay(for: model.statisticsDate)
@@ -65,7 +82,7 @@ struct HeatmapCardView: View {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Label("\(String(currentYear)) 年度工作时间热力图", systemImage: "square.grid.3x3.fill")
+                        Label("全年热力图", systemImage: "square.grid.3x3.fill")
                             .font(.title2.bold())
 
                         if data.currentStreak > 0 {
@@ -101,170 +118,183 @@ struct HeatmapCardView: View {
                 .background(Color.primary.opacity(0.04), in: Capsule())
             }
 
-            // MARK: - Quick Streak Summary Badges
-            HStack(spacing: 12) {
-                summaryPill(
-                    icon: "flame.fill",
-                    color: .orange,
-                    title: "当前连续",
-                    value: "\(data.currentStreak) 天"
-                )
-                summaryPill(
-                    icon: "trophy.fill",
-                    color: .yellow,
-                    title: "最长连续",
-                    value: "\(data.longestStreak) 天"
-                )
-                summaryPill(
-                    icon: "calendar.badge.checkmark",
-                    color: Color.brand,
-                    title: "年度打卡率",
-                    value: "\(data.completionRatePercent)% (\(data.activeDays)/\(data.totalDays) 天)"
-                )
-                summaryPill(
-                    icon: "clock.fill",
-                    color: .indigo,
-                    title: "年度总工作时间",
-                    value: DurationText.readable(data.totalWorkSeconds)
-                )
-                Spacer()
-            }
+            VStack(alignment: .leading, spacing: 16) {
+                // MARK: - Quick Streak Summary Badges
+                FlowLayout(spacing: 12) {
+                    summaryPill(
+                        icon: "flame.fill",
+                        color: .orange,
+                        title: "当前连续",
+                        value: "\(data.currentStreak) 天"
+                    )
+                    summaryPill(
+                        icon: "trophy.fill",
+                        color: .yellow,
+                        title: "最长连续",
+                        value: "\(data.longestStreak) 天"
+                    )
+                    summaryPill(
+                        icon: "calendar.badge.checkmark",
+                        color: Color.brand,
+                        title: "年度打卡率",
+                        value: "\(data.completionRatePercent)% (\(data.activeDays)/\(data.totalDays) 天)"
+                    )
+                    summaryPill(
+                        icon: "clock.fill",
+                        color: .indigo,
+                        title: "年度总工作时间",
+                        value: DurationText.readable(data.totalWorkSeconds)
+                    )
+                    summaryPill(
+                        icon: "calendar",
+                        color: .purple,
+                        title: "本月工作天数",
+                        value: "\(month.workingDays)/\(month.elapsedDays) 天"
+                    )
+                    .help("本月工作时间大于 0 的天数 / 本月截至当前统计日的总天数")
+                    summaryPill(
+                        icon: "clock.arrow.circlepath",
+                        color: .teal,
+                        title: "本月日均工作时间",
+                        value: month.averageDailyWorkSeconds == 0 ? "0 分钟" : DurationText.readable(month.averageDailyWorkSeconds)
+                    )
+                    .help("本月总工作时间 ÷ 本月工作时间大于 0 的 \(month.workingDays) 天")
+                }
 
-            // MARK: - Heatmap Grid (Jan 1 to Dec 31)
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 4) {
-                        // Weekday Labels Column (Mon, Wed, Fri, Sun)
-                        VStack(alignment: .trailing, spacing: 3.5) {
-                            // Spacer matching month label row
-                            Color.clear.frame(height: 14)
+                // MARK: - Heatmap Grid (Jan 1 to Dec 31)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 4) {
+                            // Weekday Labels Column (Mon, Wed, Fri, Sun)
+                            VStack(alignment: .trailing, spacing: 3.5) {
+                                // Spacer matching month label row
+                                Color.clear.frame(height: 14)
 
-                            Group {
-                                Text("一").frame(height: 12)
-                                Color.clear.frame(height: 12)
-                                Text("三").frame(height: 12)
-                                Color.clear.frame(height: 12)
-                                Text("五").frame(height: 12)
-                                Color.clear.frame(height: 12)
-                                Text("日").frame(height: 12)
-                            }
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        }
-                        .padding(.trailing, 2)
-
-                        // Weeks Columns (All 52/53 weeks of the year)
-                        ForEach(data.weeks) { week in
-                            let containsToday = week.days.contains { $0.date == today }
-                            VStack(alignment: .leading, spacing: 3.5) {
-                                // Month Header Label
-                                if let month = week.monthLabel {
-                                    Text(month)
-                                        .font(.system(size: 9.5, weight: .bold))
-                                        .foregroundStyle(.primary.opacity(0.85))
-                                        .fixedSize(horizontal: true, vertical: false)
-                                        .frame(width: 12, height: 14, alignment: .leading)
-                                } else {
-                                    Color.clear.frame(width: 12, height: 14)
+                                Group {
+                                    Text("一").frame(height: 12)
+                                    Color.clear.frame(height: 12)
+                                    Text("三").frame(height: 12)
+                                    Color.clear.frame(height: 12)
+                                    Text("五").frame(height: 12)
+                                    Color.clear.frame(height: 12)
+                                    Text("日").frame(height: 12)
                                 }
-
-                                // 7 Days in Week
-                                ForEach(week.days) { day in
-                                    tileView(
-                                        for: day,
-                                        isSelected: day.date == selectedDate,
-                                        isToday: day.date == today
-                                    )
-                                }
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(.secondary)
                             }
-                            .frame(width: 12, alignment: .leading)
-                            .id(containsToday ? "todayWeek" : "week-\(week.id)")
+                            .padding(.trailing, 2)
+
+                            // Weeks Columns (All 52/53 weeks of the year)
+                            ForEach(data.weeks) { week in
+                                let containsToday = week.days.contains { $0.date == today }
+                                VStack(alignment: .leading, spacing: 3.5) {
+                                    // Month Header Label
+                                    if let month = week.monthLabel {
+                                        Text(month)
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .foregroundStyle(.primary.opacity(0.85))
+                                            .fixedSize(horizontal: true, vertical: false)
+                                            .frame(width: 12, height: 14, alignment: .leading)
+                                    } else {
+                                        Color.clear.frame(width: 12, height: 14)
+                                    }
+
+                                    // 7 Days in Week
+                                    ForEach(week.days) { day in
+                                        tileView(
+                                            for: day,
+                                            isSelected: day.date == selectedDate,
+                                            isToday: day.date == today
+                                        )
+                                    }
+                                }
+                                .frame(width: 12, alignment: .leading)
+                                .id(containsToday ? "todayWeek" : "week-\(week.id)")
+                            }
                         }
+                        .padding(.vertical, 2)
                     }
-                    .padding(.vertical, 2)
+                    .onAppear {
+                        proxy.scrollTo("todayWeek", anchor: .center)
+                    }
                 }
-                .onAppear {
-                    proxy.scrollTo("todayWeek", anchor: .center)
-                }
-            }
 
-            // MARK: - Interactive Inspection Bar & Legend
-            HStack(alignment: .center) {
-                // Inspection Detail Strip
-                if let inspector = activeInspectorDay(in: data, selectedDate: selectedDate) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "hand.tap.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.brand)
+                // MARK: - Interactive Inspection Bar & Legend
+                HStack(alignment: .center) {
+                    // Inspection Detail Strip
+                    if let inspector = activeInspectorDay(in: data, selectedDate: selectedDate) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "hand.tap.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color.brand)
 
-                        Text(formattedFullDate(inspector.date))
-                            .font(.callout.weight(.medium))
+                            Text(formattedFullDate(inspector.date))
+                                .font(.callout.weight(.medium))
 
-                        Text("·")
+                            Text("·")
+                                .foregroundStyle(.secondary)
+
+                            if inspector.isFuture {
+                                Text("未来日期")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            } else if inspector.totalWorkSeconds > 0 {
+                                Text("工作时间 \(DurationText.readable(inspector.totalWorkSeconds))")
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(Color.brand)
+                                Text("(\(levelLabel(for: inspector.level)) · \(inspector.sessionCount) 轮)")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text("当日无工作记录 (0h)")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            if inspector.date == selectedDate {
+                                Text("正在查看此日统计")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(Color.brand)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.brand.opacity(0.12), in: Capsule())
+                            } else if !inspector.isFuture {
+                                Text("点击切换查看")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .transition(.opacity)
+                    } else {
+                        Text("鼠标悬停或点击方格可查看当日详情并切换统计")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer()
+
+                    // Legend matching 0h, 0–4h, 4–7h, 7h+
+                    HStack(spacing: 7) {
+                        Text("分级：")
+                            .font(.system(size: 10))
                             .foregroundStyle(.secondary)
 
-                        if inspector.isFuture {
-                            Text("未来日期")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        } else if inspector.totalWorkSeconds > 0 {
-                            Text("工作时间 \(DurationText.readable(inspector.totalWorkSeconds))")
-                                .font(.callout.weight(.semibold))
-                                .foregroundStyle(Color.brand)
-                            Text("(\(levelLabel(for: inspector.level)) · \(inspector.sessionCount) 轮)")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text("当日无工作记录 (0h)")
-                                .font(.callout)
-                                .foregroundStyle(.secondary)
-                        }
-
-                        if inspector.date == selectedDate {
-                            Text("正在查看此日统计")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(Color.brand)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.brand.opacity(0.12), in: Capsule())
-                        } else if !inspector.isFuture {
-                            Text("点击切换查看")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+                        legendTile(level: 0, label: "0h", helpText: "0h: 未记录工作时间")
+                        legendTile(level: 1, label: "0-4h", helpText: "工作时间大于 0、不足 4 小时")
+                        legendTile(level: 2, label: "4-7h", helpText: "工作时间满 4 小时、不足 7 小时")
+                        legendTile(level: 3, label: "7h+", helpText: "工作时间满 7 小时")
                     }
-                    .transition(.opacity)
-                } else {
-                    Text("鼠标悬停或点击方格可查看当日详情并切换统计")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
                 }
-
-                Spacer()
-
-                // Legend matching 0h, 2h, 4h, 6h, 8h
-                HStack(spacing: 7) {
-                    Text("分级：")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-
-                    legendTile(level: 0, label: "0h", helpText: "0h: 未记录工作时间")
-                    legendTile(level: 1, label: "2h", helpText: "2h 档: 2小时以内")
-                    legendTile(level: 2, label: "4h", helpText: "4h 档: 2 ~ 4小时")
-                    legendTile(level: 3, label: "6h", helpText: "6h 档: 4 ~ 6小时")
-                    legendTile(level: 4, label: "8h", helpText: "8h 档: 6 ~ 8小时")
-                    legendTile(level: 5, label: "8h+", helpText: "8h+ 档: 8小时及以上")
-                }
+                .padding(.top, 4)
             }
-            .padding(.top, 4)
+            .padding(22)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
+            )
+            .hoverLift()
         }
-        .padding(22)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
-        )
-        .hoverLift()
     }
 
     // MARK: - Tile Component
@@ -335,12 +365,8 @@ struct HeatmapCardView: View {
         case 1:
             return Color.brand.opacity(0.22)
         case 2:
-            return Color.brand.opacity(0.42)
+            return Color.brand.opacity(0.5)
         case 3:
-            return Color.brand.opacity(0.62)
-        case 4:
-            return Color.brand.opacity(0.82)
-        case 5:
             return Color.brand
         default:
             return Color.brand
@@ -350,11 +376,9 @@ struct HeatmapCardView: View {
     private func levelLabel(for level: Int) -> String {
         switch level {
         case 0: return "0h"
-        case 1: return "< 2h"
-        case 2: return "2 ~ 4h"
-        case 3: return "4 ~ 6h"
-        case 4: return "6 ~ 8h"
-        case 5: return "≥ 8h"
+        case 1: return "0-4h"
+        case 2: return "4-7h"
+        case 3: return "7h+"
         default: return ""
         }
     }

@@ -538,20 +538,42 @@ public enum FocusStatistics {
 
     // MARK: - Contribution Heatmap
 
-    /// Maps work seconds (focus plus recorded rest) to an activity level matching 0h, 2h, 4h, 6h, 8h thresholds:
-    /// - Level 0: 0h (0s)
-    /// - Level 1: 0h ~ 2h (< 7200s)
-    /// - Level 2: 2h ~ 4h (7200s ..< 14400s)
-    /// - Level 3: 4h ~ 6h (14400s ..< 21600s)
-    /// - Level 4: 6h ~ 8h (21600s ..< 28800s)
-    /// - Level 5: 8h+ (>= 28800s)
+    /// Current ledger month through today. Only days with positive total work
+    /// contribute to the working-day count and the daily average denominator.
+    public static func currentMonthWorkSummary(
+        from sessions: [FocusSession],
+        dayStartHour: Int,
+        today: Date = Date(),
+        calendar: Calendar = .current
+    ) -> MonthlyWorkSummary {
+        let day = ledgerDay(of: today, dayStartHour: dayStartHour, calendar: calendar)
+        let monthStart = calendar.dateInterval(of: .month, for: day)?.start ?? day
+        let elapsedDays = max(1, (calendar.dateComponents([.day], from: monthStart, to: day).day ?? 0) + 1)
+        let end = interval(ofLedgerDay: day, dayStartHour: dayStartHour, calendar: calendar).end
+        let monthly = self.sessions(
+            inLedgerMonthContaining: day,
+            from: sessions,
+            dayStartHour: dayStartHour,
+            calendar: calendar
+        ).filter { $0.startedAt < end }
+        var dailyWork: [Date: TimeInterval] = [:]
+        for session in monthly {
+            let ledger = ledgerDay(of: session.startedAt, dayStartHour: dayStartHour, calendar: calendar)
+            dailyWork[ledger, default: 0] += session.focusedSeconds + (session.restedSeconds ?? 0)
+        }
+        return MonthlyWorkSummary(
+            totalWorkSeconds: dailyWork.values.reduce(0, +),
+            elapsedDays: elapsedDays,
+            workingDays: dailyWork.values.filter { $0 > 0 }.count
+        )
+    }
+
+    /// Work-time levels: zero, below 4h, 4–7h, and at least 7h.
     public static func heatmapLevel(for seconds: TimeInterval) -> Int {
         if seconds <= 0 { return 0 }
-        if seconds < 7200 { return 1 }  // < 2h
-        if seconds < 14400 { return 2 } // 2h ~ 4h
-        if seconds < 21600 { return 3 } // 4h ~ 6h
-        if seconds < 28800 { return 4 } // 6h ~ 8h
-        return 5                       // 8h+
+        if seconds < 14_400 { return 1 }
+        if seconds < 25_200 { return 2 }
+        return 3
     }
 
     /// Computes contribution heatmap grid data and habit streaks across recent weeks (default 52 weeks = 1 full year).
@@ -882,6 +904,15 @@ public enum FocusStatistics {
 }
 
 // MARK: - Contribution Heatmap Models
+
+public struct MonthlyWorkSummary: Equatable, Sendable {
+    public let totalWorkSeconds: TimeInterval
+    public let elapsedDays: Int
+    public let workingDays: Int
+    public var averageDailyWorkSeconds: TimeInterval {
+        workingDays > 0 ? totalWorkSeconds / Double(workingDays) : 0
+    }
+}
 
 public struct HeatmapDay: Identifiable, Equatable, Sendable {
     public var id: Date { date }

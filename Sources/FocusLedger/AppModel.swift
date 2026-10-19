@@ -83,6 +83,7 @@ final class AppModel: ObservableObject {
 
         statisticsDate = FocusStatistics.ledgerDay(of: Date(), dayStartHour: data.dayStartHour)
         normalizeSelection()
+        if synchronizeAreaColors() { persist() }
         recoverExpiredTimerIfNeeded()
         clock.isLive = { [weak self] in
             guard let phase = self?.phase else { return false }
@@ -295,9 +296,36 @@ final class AppModel: ObservableObject {
         guard !cleanName.isEmpty,
               let index = data.areas.firstIndex(where: { $0.id == area.id }),
               data.areas[index].name != cleanName || data.areas[index].colorHex != colorHex else { return }
+        let colorChanged = data.areas[index].colorHex != colorHex
         data.areas[index].name = cleanName
         data.areas[index].colorHex = colorHex
+        if colorChanged { _ = synchronizeAreaColors() }
         persist(coalescing: true)
+    }
+
+    /// Area colors are editable presentation settings, like project colors.
+    /// Keep snapshots consistent, including records written before this fix.
+    /// Publish the history once instead of once per matching session.
+    @discardableResult
+    private func synchronizeAreaColors() -> Bool {
+        let colors = Dictionary(uniqueKeysWithValues: data.areas.map { ($0.id, $0.colorHex) })
+        var sessions = data.sessions
+        var historyChanged = false
+        for index in sessions.indices {
+            if let color = colors[sessions[index].areaID], sessions[index].areaColorHex != color {
+                sessions[index].areaColorHex = color
+                historyChanged = true
+            }
+        }
+        if historyChanged { data.sessions = sessions }
+
+        var runChanged = false
+        if var run = data.activeRun, let color = colors[run.areaID], run.areaColorHex != color {
+            run.areaColorHex = color
+            data.activeRun = run
+            runChanged = true
+        }
+        return historyChanged || runChanged
     }
 
     func deleteArea(_ area: FocusArea) {

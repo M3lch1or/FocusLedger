@@ -364,42 +364,40 @@ struct AreasView: View {
                 Spacer()
             }
 
-            // 领域列表
-            if model.areas.isEmpty {
-                ContentUnavailableView(
-                    "还没有领域",
-                    systemImage: "square.grid.2x2",
-                    description: Text("在下方输入名称并选择颜色，创建第一个领域。")
-                )
-                .frame(maxWidth: .infinity, minHeight: 120)
-                .padding(.vertical, 8)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-                }
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(Array(model.areas.enumerated()), id: \.element.id) { index, area in
-                        AreaRow(area: area, onDelete: { areaToDelete = area })
+            VStack(spacing: 0) {
+                if model.areas.isEmpty {
+                    ContentUnavailableView(
+                        "还没有领域",
+                        systemImage: "square.grid.2x2",
+                        description: Text("在下方输入名称并选择颜色，创建第一个领域。")
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 120)
+                    .padding(.vertical, 8)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(model.areas.enumerated()), id: \.element.id) { index, area in
+                            AreaRow(area: area, onDelete: { areaToDelete = area })
 
-                        if index < model.areas.count - 1 {
-                            Divider()
-                                .padding(.leading, 32)
+                            if index < model.areas.count - 1 {
+                                Divider()
+                                    .padding(.leading, 32)
+                            }
                         }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 4)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 4)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-                }
-            }
 
-            // 新建领域输入区（原有经典样式）
-            newAreaInputCard
+                Divider()
+                    .padding(.horizontal, 14)
+
+                newAreaInputCard
+            }
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+            }
         }
     }
 
@@ -462,11 +460,6 @@ struct AreasView: View {
             }
         }
         .padding(14)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-        }
     }
 
     private func addArea() {
