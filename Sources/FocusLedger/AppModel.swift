@@ -175,7 +175,7 @@ final class AppModel: ObservableObject {
     }
 
     var focusMinutePresets: [Int] {
-        get { data.focusMinutePresets }
+        get { data.focusMinutePresets.sorted() }
         set {
             let sanitized = Array(Set(newValue.filter { $0 >= 1 && $0 <= 240 })).sorted()
             data.focusMinutePresets = sanitized.isEmpty ? [25, 45, 50, 60, 90] : sanitized
