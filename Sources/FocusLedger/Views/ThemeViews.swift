@@ -1,6 +1,13 @@
 import AppKit
 import SwiftUI
 
+enum LedgerPageStyle {
+    static let horizontalPadding: CGFloat = 24
+    static let topPadding: CGFloat = 8
+    static let bottomPadding: CGFloat = 24
+    static let sectionTitle = Font.system(.title3, design: .rounded, weight: .bold)
+}
+
 public enum AppTheme: String, CaseIterable, Identifiable {
     case system = "system"
     case light = "light"

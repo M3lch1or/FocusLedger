@@ -314,8 +314,9 @@ struct AreasView: View {
                 // MARK: 2. 次级板块：投入时间预览（轻量精简，靠右对齐）
                 statisticsSection
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 20)
+            .padding(.horizontal, LedgerPageStyle.horizontalPadding)
+            .padding(.top, LedgerPageStyle.topPadding)
+            .padding(.bottom, LedgerPageStyle.bottomPadding)
         }
         .alert(
             "删除领域",
@@ -354,8 +355,8 @@ struct AreasView: View {
     private var currentAreasSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("现有领域")
-                    .font(.system(.title3, design: .rounded, weight: .bold))
+                Label("现有领域", systemImage: "square.grid.2x2.fill")
+                    .font(LedgerPageStyle.sectionTitle)
 
                 Text("共 \(model.areas.count) 个")
                     .font(.subheadline)
@@ -476,8 +477,8 @@ struct AreasView: View {
             // 头部：左侧标题与副标题，右侧控制组（大类/子项维度 + 时间范围）
             HStack(alignment: .center) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("投入时间预览")
-                        .font(.system(.title3, design: .rounded, weight: .bold))
+                    Label("投入时间预览", systemImage: "chart.bar.xaxis")
+                        .font(LedgerPageStyle.sectionTitle)
 
                     Text(scopeSubtitleText)
                         .font(.caption)

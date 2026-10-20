@@ -1,17 +1,23 @@
 import FocusLedgerCore
 import SwiftUI
 
+private let heatmapFullDateFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "zh_CN")
+    formatter.dateFormat = "yyyy年M月d日 · EEEE"
+    return formatter
+}()
+
 /// GitHub 风格的自然年（1月至12月）工作时间热力图组件（按 0h, 0–4h, 4–7h, 7h+ 分级）
-struct HeatmapCardView: View {
+struct HeatmapCardView<DateControls: View>: View {
+    private let dateControls: DateControls
+
+    init(@ViewBuilder dateControls: () -> DateControls) {
+        self.dateControls = dateControls()
+    }
+
     @EnvironmentObject private var model: AppModel
     @State private var hoveredDay: HeatmapDay? = nil
-
-    private static let fullDateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "yyyy年M月d日 · EEEE"
-        return formatter
-    }()
 
     private var currentYear: Int {
         Calendar.current.component(.year, from: model.statisticsDate)
@@ -104,7 +110,7 @@ struct HeatmapCardView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
                         Label("全年热力图", systemImage: "square.grid.3x3.fill")
-                            .font(.title2.bold())
+                            .font(LedgerPageStyle.sectionTitle)
 
                         if data.currentStreak > 0 {
                             HStack(spacing: 4) {
@@ -127,6 +133,8 @@ struct HeatmapCardView: View {
 
 
             }
+
+            dateControls
 
             VStack(alignment: .leading, spacing: 16) {
                 // MARK: - Quick Streak Summary Badges
@@ -407,7 +415,7 @@ struct HeatmapCardView: View {
     }
 
     private func formattedFullDate(_ date: Date) -> String {
-        Self.fullDateFormatter.string(from: date)
+        heatmapFullDateFormatter.string(from: date)
     }
 
     private func tooltipText(for day: HeatmapDay) -> String {

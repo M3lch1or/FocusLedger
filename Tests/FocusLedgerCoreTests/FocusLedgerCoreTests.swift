@@ -614,10 +614,10 @@ private func session(
     let sessions = [s1, s2]
     let projectSummaries = FocusStatistics.projectWorkSummaries(fromDaySessions: sessions, areas: [area])
     #expect(projectSummaries.count == 3) // 2 projects + 1 rest
-    #expect(projectSummaries.first(where: { $0.name.contains("实验V") })?.colorHex == "#30D158")
-    #expect(projectSummaries.first(where: { $0.name.contains("实验V") })?.seconds == 1800)
-    #expect(projectSummaries.first(where: { $0.name.contains("机器人O") })?.colorHex == "#64D2FF")
-    #expect(projectSummaries.first(where: { $0.name.contains("机器人O") })?.seconds == 2400)
+    #expect(projectSummaries.first(where: { $0.name == "实验V" })?.colorHex == "#30D158")
+    #expect(projectSummaries.first(where: { $0.name == "实验V" })?.seconds == 1800)
+    #expect(projectSummaries.first(where: { $0.name == "机器人O" })?.colorHex == "#64D2FF")
+    #expect(projectSummaries.first(where: { $0.name == "机器人O" })?.seconds == 2400)
     #expect(projectSummaries.first(where: { $0.name == "休息" })?.seconds == 300)
 
     // Check minute blocks in detailed mode vs overview mode

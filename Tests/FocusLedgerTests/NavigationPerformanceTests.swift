@@ -15,12 +15,12 @@ private struct EmptyStore: AppDataStoring {
     var navigationNotifications = 0
     let ledger = model.objectWillChange.sink { ledgerNotifications += 1 }
     let navigation = model.navigation.objectWillChange.sink { navigationNotifications += 1 }
-    for page in [AppModel.Page.statistics, .areas, .timer] {
+    for page in [AppModel.Page.statistics, .areas, .settings, .timer] {
         model.selectedPage = page
         #expect(model.navigation.selectedPage == page)
     }
     #expect(ledgerNotifications == 0)
-    #expect(navigationNotifications == 3)
+    #expect(navigationNotifications == 4)
     withExtendedLifetime((ledger, navigation)) {}
 }
 

@@ -11,12 +11,14 @@ final class AppModel: ObservableObject {
         case timer
         case statistics
         case areas
+        case settings
 
         var title: String {
             switch self {
             case .timer: return "计时"
             case .statistics: return "统计"
             case .areas: return "领域"
+            case .settings: return "设置"
             }
         }
     }
@@ -202,7 +204,17 @@ final class AppModel: ObservableObject {
     var dayStartHour: Int {
         get { data.dayStartHour }
         set {
-            data.dayStartHour = newValue
+            let hour = DayBoundary.clamp(newValue)
+            guard hour != data.dayStartHour else { return }
+            let now = Date()
+            let wasShowingToday = Calendar.current.isDate(
+                statisticsDate,
+                inSameDayAs: FocusStatistics.ledgerDay(of: now, dayStartHour: data.dayStartHour)
+            )
+            data.dayStartHour = hour
+            if wasShowingToday {
+                statisticsDate = FocusStatistics.ledgerDay(of: now, dayStartHour: hour)
+            }
             persist()
         }
     }

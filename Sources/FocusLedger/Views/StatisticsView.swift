@@ -40,7 +40,6 @@ struct StatisticsView: View {
         return DayStats(
             sessions: daily,
             summaries: summaries,
-            detailSummaries: FocusStatistics.areaDetailSummaries(fromDaySessions: daily, areas: model.areas),
             focusSeconds: focusSeconds,
             restSeconds: restSeconds,
             workSeconds: focusSeconds + restSeconds,
@@ -62,7 +61,6 @@ struct StatisticsView: View {
     private struct DayStats {
         let sessions: [FocusSession]
         let summaries: [WorkCategorySummary]
-        let detailSummaries: [AreaDetailSummary]
         let focusSeconds: TimeInterval
         let restSeconds: TimeInterval
         let workSeconds: TimeInterval
@@ -111,9 +109,9 @@ struct StatisticsView: View {
         return ScrollViewReader { scrollProxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    headerSection
-
-                    HeatmapCardView()
+                    HeatmapCardView {
+                        dateControls
+                    }
 
                     workDistributionSection(stats)
 
@@ -122,7 +120,9 @@ struct StatisticsView: View {
                             .id("sessions")
                     }
                 }
-                .padding(32)
+                .padding(.horizontal, LedgerPageStyle.horizontalPadding)
+                .padding(.top, LedgerPageStyle.topPadding)
+                .padding(.bottom, LedgerPageStyle.bottomPadding)
             }
             .onChange(of: isSessionsExpanded) { _, expanded in
                 if expanded {
@@ -159,42 +159,32 @@ struct StatisticsView: View {
     }
 
     // MARK: - Header
-    private var headerSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                Text("统计")
-                    .font(.largeTitle.bold())
-                if isToday {
-                    Text("今日")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.brand)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.brand.opacity(0.12), in: Capsule())
-                }
+    private var dateControls: some View {
+        HStack(alignment: .center) {
+            Text("统计区间：\(dayRangeText)")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
 
-                Spacer()
+            if isToday {
+                Text("今日")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.brand)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.brand.opacity(0.12), in: Capsule())
             }
 
-            HStack(alignment: .center) {
-                Text("统计区间：\(dayRangeText)")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            Spacer()
 
-                Spacer()
-
-                HStack(spacing: 8) {
-                    if !isToday {
-                        Button("回到今天", action: goToToday)
-                            .buttonStyle(.bordered)
-                            .controlSize(.regular)
-                            .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                    }
-
-                    DayStepperDatePicker(date: $model.statisticsDate)
-
-                    DayBoundaryMenu()
+            HStack(spacing: 8) {
+                if !isToday {
+                    Button("回到今天", action: goToToday)
+                        .buttonStyle(.bordered)
+                        .controlSize(.regular)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
+
+                DayStepperDatePicker(date: $model.statisticsDate)
             }
         }
     }
@@ -261,9 +251,7 @@ struct StatisticsView: View {
                 .controlSize(.large)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .center)
-        .frame(minHeight: 280)
-        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     }
 
     // MARK: - Work Distribution
@@ -271,7 +259,7 @@ struct StatisticsView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center) {
                 Label("日工作细则", systemImage: "chart.pie.fill")
-                    .font(.title2.bold())
+                    .font(LedgerPageStyle.sectionTitle)
 
                 Spacer()
 
@@ -288,28 +276,34 @@ struct StatisticsView: View {
             VStack(alignment: .leading, spacing: 20) {
                 metricsSection(stats)
 
-                if stats.summaries.isEmpty {
-                    emptyStateView
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 24) {
-                            areaShareContent(stats)
-                                .frame(minWidth: 430, idealWidth: 430, maxWidth: .infinity)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 24) {
+                        areaShareContent(stats)
+                            .frame(minWidth: 430, idealWidth: 430, maxWidth: .infinity)
 
-                            Divider()
-                                .frame(height: 230)
+                        Divider()
+                            .frame(height: 230)
 
-                            hourlyChart(stats)
-                                .frame(minWidth: 360, idealWidth: 360, maxWidth: .infinity)
-                        }
+                        hourlyChart(stats)
+                            .frame(minWidth: 360, idealWidth: 360, maxWidth: .infinity)
+                    }
 
-                        VStack(alignment: .leading, spacing: 24) {
-                            areaShareContent(stats)
+                    VStack(alignment: .leading, spacing: 24) {
+                        areaShareContent(stats)
 
-                            Divider()
+                        Divider()
 
-                            hourlyChart(stats)
-                        }
+                        hourlyChart(stats)
+                    }
+                }
+                // Keep the same responsive chart layout underneath the empty state
+                // so switching dates does not resize the card.
+                .opacity(stats.summaries.isEmpty ? 0 : 1)
+                .allowsHitTesting(!stats.summaries.isEmpty)
+                .accessibilityHidden(stats.summaries.isEmpty)
+                .overlay {
+                    if stats.summaries.isEmpty {
+                        emptyStateView
                     }
                 }
             }
@@ -344,15 +338,11 @@ struct StatisticsView: View {
                 }
                 .frame(width: 196, height: 196)
 
-                VStack(spacing: 3) {
-                    Text(DurationText.readable(stats.workSeconds))
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .multilineTextAlignment(.center)
-                    Text(chartGranularity == .detailed ? "细分统计" : "总工作时间")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 10)
+                Text(DurationText.readable(stats.workSeconds))
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.horizontal, 10)
             }
 
             // Progress Bars List
@@ -368,6 +358,7 @@ struct StatisticsView: View {
                                 .font(.callout.weight(.medium))
                             Spacer()
                             Text(DurationText.readable(summary.seconds))
+                                .fixedSize(horizontal: true, vertical: false)
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                             Text("\(percent)%")
@@ -390,31 +381,6 @@ struct StatisticsView: View {
                             }
                         }
                         .frame(height: 5)
-
-                        // Sub-projects breakdown for this category (when in overview mode)
-                        if chartGranularity == .overview,
-                           let detail = stats.detailSummaries.first(where: { "\($0.areaID.uuidString)-\($0.areaName)-\($0.colorHex)" == summary.id }),
-                           !detail.projectSummaries.isEmpty {
-                            FlowLayout(spacing: 6) {
-                                ForEach(detail.projectSummaries) { proj in
-                                    HStack(spacing: 4) {
-                                        Circle()
-                                            .fill(Color(hex: proj.colorHex))
-                                            .frame(width: 5, height: 5)
-                                        Text(proj.projectName)
-                                            .font(.system(size: 10, weight: .medium))
-                                            .foregroundStyle(.primary.opacity(0.85))
-                                        Text(DurationText.readable(proj.focusedSeconds))
-                                            .font(.system(size: 9))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2.5)
-                                    .background(Color(hex: proj.colorHex).opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
-                                }
-                            }
-                            .padding(.top, 2)
-                        }
                     }
                 }
             }
@@ -478,7 +444,7 @@ struct StatisticsView: View {
                         .rotationEffect(.degrees(isSessionsExpanded ? 90 : 0))
 
                     Label("专注记录明细", systemImage: "list.bullet.rectangle.portrait.fill")
-                        .font(.title2.bold())
+                        .font(LedgerPageStyle.sectionTitle)
 
                     Text("\(stats.sessions.count) 轮")
                         .font(.subheadline)
@@ -778,39 +744,7 @@ private struct MetricPill: View {
     }
 }
 
-private struct DayBoundaryMenu: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        Menu {
-            Picker("", selection: $model.dayStartHour) {
-                ForEach(0..<24, id: \.self) { hour in
-                    Text(String(format: "%02d:00", hour))
-                        .tag(hour)
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: 11))
-                Text(String(format: "%02d:00 起算", model.dayStartHour))
-                    .font(.system(size: 12, weight: .medium))
-                    .monospacedDigit()
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-        }
-        .menuStyle(.borderlessButton)
-        .fixedSize()
-        .help("日分界起算时间：跨过凌晨的专注按此分界归入前一天")
-    }
-}
-
-/// A clean macOS-styled date selector with 2-digit zero-padded month/day display (YYYY/MM/DD),
-/// day-by-day stepper buttons (▲/▼), and a full graphical calendar popover.
+/// Date selector with day steppers and a calendar popover.
 private struct DayStepperDatePicker: View {
     @Binding var date: Date
     @State private var isCalendarPresented = false

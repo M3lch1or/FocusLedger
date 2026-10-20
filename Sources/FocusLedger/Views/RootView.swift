@@ -40,6 +40,7 @@ private struct LedgerSidebar: View {
             row("计时", image: "timer", color: .brand, page: .timer)
             row("统计", image: "chart.bar.xaxis", color: .purple, page: .statistics)
             row("领域", image: "square.grid.2x2", color: .orange, page: .areas)
+            row("设置", image: "gearshape", color: .secondary, page: .settings)
         }
         .navigationSplitViewColumnWidth(min: 180, ideal: 200)
         .safeAreaInset(edge: .bottom) {
@@ -80,6 +81,10 @@ private struct LedgerPages: View {
             AreasView()
                 .opacity(navigation.selectedPage == .areas ? 1 : 0)
                 .allowsHitTesting(navigation.selectedPage == .areas)
+
+            SettingsPageView()
+                .opacity(navigation.selectedPage == .settings ? 1 : 0)
+                .allowsHitTesting(navigation.selectedPage == .settings)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(navigation.selectedPage.title)

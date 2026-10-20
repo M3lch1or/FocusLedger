@@ -288,7 +288,7 @@ public enum FocusStatistics {
             let id: String
 
             if let pName, !pName.isEmpty {
-                displayName = "\(sample.areaName) · \(pName)"
+                displayName = pName
                 colorHex = resolveProjectColor(session: sample, areas: areas) ?? sample.areaColorHex
                 id = sample.projectID?.uuidString ?? "\(sample.areaID.uuidString)-\(pName)"
             } else {

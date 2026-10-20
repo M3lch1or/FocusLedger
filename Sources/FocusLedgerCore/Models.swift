@@ -278,10 +278,10 @@ public struct ActiveRun: Codable, Equatable, Sendable {
 
 /// The moment a statistics day rolls over, expressed as an hour of the day.
 ///
-/// With the default of 05:00, a session that runs past midnight still belongs to
+/// With the default of 04:00, a session that runs past midnight still belongs to
 /// the day it was started; a session started at 01:30 lands on the previous day.
 public enum DayBoundary {
-    public static let defaultStartHour = 5
+    public static let defaultStartHour = 4
     public static func clamp(_ hour: Int) -> Int {
         min(23, max(0, hour))
     }
