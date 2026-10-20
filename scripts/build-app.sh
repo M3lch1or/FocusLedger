@@ -16,6 +16,7 @@ mkdir -p "$app_dir/Contents/Resources"
 cp "$binary_path" "$app_dir/Contents/MacOS/FocusLedger"
 cp "$project_dir/Packaging/Info.plist" "$app_dir/Contents/Info.plist"
 cp "$project_dir/Packaging/FocusLedger.icns" "$app_dir/Contents/Resources/FocusLedger.icns"
+cp "$project_dir/Packaging/ThirdPartyNotices.txt" "$app_dir/Contents/Resources/ThirdPartyNotices.txt"
 codesign --force --deep --sign - "$app_dir"
 
 echo "$app_dir"

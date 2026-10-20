@@ -105,6 +105,33 @@ final class AppModel: ObservableObject {
 
     var areas: [FocusArea] { data.areas }
     var sessions: [FocusSession] { data.sessions }
+    var colorGroups: [ColorGroupCard] { data.colorGroups }
+
+    func saveColorGroup(_ group: ColorGroupCard) {
+        guard let clean = group.normalized else { return }
+        if let index = data.colorGroups.firstIndex(where: { $0.id == clean.id }) {
+            guard data.colorGroups[index] != clean else { return }
+            data.colorGroups[index] = clean
+        } else {
+            data.colorGroups.append(clean)
+        }
+        persist()
+    }
+
+    func deleteColorGroup(_ group: ColorGroupCard) {
+        data.colorGroups.removeAll { $0.id == group.id }
+        persist()
+    }
+
+    func suggestedProjectColor(areaColorHex: String, existingColors: [String]) -> String {
+        if let group = colorGroups.first(where: { $0.primaryHex.caseInsensitiveCompare(areaColorHex) == .orderedSame }),
+           !group.supportingHexes.isEmpty {
+            let used = Set(existingColors.map { $0.uppercased() })
+            return group.supportingHexes.first { !used.contains($0.uppercased()) }
+                ?? group.supportingHexes[existingColors.count % group.supportingHexes.count]
+        }
+        return AreaPalette.defaultProjectColor(index: existingColors.count, areaColorHex: areaColorHex)
+    }
     var activeRun: ActiveRun? { data.activeRun }
     var phase: TimerPhase { data.activeRun?.phase ?? .idle }
 
@@ -292,10 +319,15 @@ final class AppModel: ObservableObject {
     func addArea(name: String, colorHex: String, initialProjects: [String] = []) {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty else { return }
-        let projects = initialProjects
+        var projects: [FocusProject] = []
+        let projectNames = initialProjects
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-            .map { FocusProject(name: $0) }
+        for title in projectNames {
+            projects.append(FocusProject(name: title, colorHex: suggestedProjectColor(
+                areaColorHex: colorHex, existingColors: projects.map(\.colorHex)
+            )))
+        }
         let area = FocusArea(name: cleanName, colorHex: colorHex, projects: projects)
         data.areas.append(area)
         data.selectedAreaID = area.id
@@ -355,9 +387,9 @@ final class AppModel: ObservableObject {
         let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty,
               let index = data.areas.firstIndex(where: { $0.id == areaID }) else { return nil }
-        let chosenColor = colorHex ?? AreaPalette.defaultProjectColor(
-            index: data.areas[index].projects.count,
-            areaColorHex: data.areas[index].colorHex
+        let chosenColor = colorHex ?? suggestedProjectColor(
+            areaColorHex: data.areas[index].colorHex,
+            existingColors: data.areas[index].projects.map(\.colorHex)
         )
         let project = FocusProject(name: cleanName, colorHex: chosenColor)
         data.areas[index].projects.append(project)

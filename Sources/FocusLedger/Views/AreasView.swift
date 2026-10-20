@@ -957,6 +957,9 @@ private struct AreaRow: View {
 
                     if !isAddingProject {
                         Button {
+                            newProjectColor = model.suggestedProjectColor(
+                                areaColorHex: area.colorHex, existingColors: area.projects.map(\.colorHex)
+                            )
                             isAddingProject = true
                         } label: {
                             Label("添加子项目", systemImage: "plus")
@@ -977,7 +980,7 @@ private struct AreaRow: View {
                             .font(.system(size: 12))
                             .onSubmit(addProject)
 
-                        PalettePicker(selectedHex: $newProjectColor, size: 13, count: 6)
+                        PalettePicker(selectedHex: $newProjectColor, size: 13, areaColorHex: area.colorHex)
 
                         Button("保存", action: addProject)
                             .buttonStyle(.borderedProminent)
@@ -1056,36 +1059,6 @@ private struct AreaRow: View {
     }
 }
 
-// MARK: - Palette Picker
-struct PalettePicker: View {
-    @Binding var selectedHex: String
-    var size: CGFloat = 16
-    var count: Int = 8
-
-    var body: some View {
-        HStack(spacing: size < 16 ? 4 : 6) {
-            ForEach(AreaPalette.colors.prefix(count), id: \.self) { hex in
-                Button {
-                    selectedHex = hex
-                } label: {
-                    Circle()
-                        .fill(Color(hex: hex))
-                        .frame(width: size, height: size)
-                        .overlay {
-                            if selectedHex.caseInsensitiveCompare(hex) == .orderedSame {
-                                Circle()
-                                    .strokeBorder(.primary, lineWidth: size < 16 ? 1.5 : 2)
-                                    .padding(size < 16 ? -2 : -3)
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-                .help(AreaPalette.colorName(for: hex))
-            }
-        }
-    }
-}
-
 // MARK: - Active Project Chip
 struct ActiveProjectChip: View {
     @ObservedObject var model: AppModel
@@ -1158,51 +1131,11 @@ struct ActiveProjectChip: View {
             .disabled(editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .popover(isPresented: $isShowingColorPicker, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("选择子项目颜色")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                PaletteGrid(
-                    selectedHex: project.colorHex,
-                    onSelect: { hex in
-                        model.updateProjectColor(inAreaID: area.id, projectID: project.id, colorHex: hex)
-                        isShowingColorPicker = false
-                    }
-                )
-            }
-            .padding(10)
-        }
-    }
-}
-
-// MARK: - Palette Grid
-struct PaletteGrid: View {
-    let selectedHex: String
-    let onSelect: (String) -> Void
-    var size: CGFloat = 16
-
-    private let columns = Array(repeating: GridItem(.fixed(18), spacing: 6), count: 8)
-
-    var body: some View {
-        LazyVGrid(columns: columns, spacing: 6) {
-            ForEach(AreaPalette.colors, id: \.self) { hex in
-                Button {
-                    onSelect(hex)
-                } label: {
-                    Circle()
-                        .fill(Color(hex: hex))
-                        .frame(width: size, height: size)
-                        .overlay {
-                            if selectedHex.caseInsensitiveCompare(hex) == .orderedSame {
-                                Circle()
-                                    .strokeBorder(.primary, lineWidth: 1.5)
-                                    .padding(-2.5)
-                            }
-                        }
-                }
-                .buttonStyle(.plain)
-                .help(AreaPalette.colorName(for: hex))
+            ColorSelectionPanel(selectedHex: project.colorHex, areaColorHex: area.colorHex) { hex in
+                model.updateProjectColor(inAreaID: area.id, projectID: project.id, colorHex: hex)
+                isShowingColorPicker = false
+            } onManage: {
+                isShowingColorPicker = false
             }
         }
     }

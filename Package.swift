@@ -8,11 +8,15 @@ let package = Package(
         .library(name: "FocusLedgerCore", targets: ["FocusLedgerCore"]),
         .executable(name: "FocusLedger", targets: ["FocusLedger"]),
     ],
+    dependencies: [
+        .package(path: "Vendor/ColorSelector"),
+        .package(path: "Vendor/MaterialColorUtilities"),
+    ],
     targets: [
-        .target(name: "FocusLedgerCore"),
+        .target(name: "FocusLedgerCore", dependencies: ["MaterialColorUtilities"]),
         .executableTarget(
             name: "FocusLedger",
-            dependencies: ["FocusLedgerCore"]
+            dependencies: ["FocusLedgerCore", "ColorSelector"]
         ),
         .testTarget(
             name: "FocusLedgerCoreTests",

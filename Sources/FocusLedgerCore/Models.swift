@@ -298,6 +298,7 @@ public struct AppData: Codable, Equatable, Sendable {
     public var activeRun: ActiveRun?
     public var focusMinutePresets: [Int]
     public var restMinutePresets: [Int]
+    public var colorGroups: [ColorGroupCard]
 
     public init(
         areas: [FocusArea] = [],
@@ -309,7 +310,8 @@ public struct AppData: Codable, Equatable, Sendable {
         dayStartHour: Int = DayBoundary.defaultStartHour,
         activeRun: ActiveRun? = nil,
         focusMinutePresets: [Int] = [25, 45, 50, 60, 90],
-        restMinutePresets: [Int] = [5, 10, 15, 20]
+        restMinutePresets: [Int] = [5, 10, 15, 20],
+        colorGroups: [ColorGroupCard] = ColorGroupCard.defaults
     ) {
         self.areas = areas
         self.sessions = sessions
@@ -321,6 +323,7 @@ public struct AppData: Codable, Equatable, Sendable {
         self.activeRun = activeRun
         self.focusMinutePresets = focusMinutePresets
         self.restMinutePresets = restMinutePresets
+        self.colorGroups = colorGroups
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -334,6 +337,7 @@ public struct AppData: Codable, Equatable, Sendable {
         case activeRun
         case focusMinutePresets
         case restMinutePresets
+        case colorGroups
     }
 
     /// Decoded field by field so that files written before a field existed still
@@ -353,5 +357,6 @@ public struct AppData: Codable, Equatable, Sendable {
         activeRun = try container.decodeIfPresent(ActiveRun.self, forKey: .activeRun)
         focusMinutePresets = try container.decodeIfPresent([Int].self, forKey: .focusMinutePresets) ?? [25, 45, 50, 60, 90]
         restMinutePresets = try container.decodeIfPresent([Int].self, forKey: .restMinutePresets) ?? [5, 10, 15, 20]
+        colorGroups = try container.decodeIfPresent([ColorGroupCard].self, forKey: .colorGroups) ?? ColorGroupCard.defaults
     }
 }
