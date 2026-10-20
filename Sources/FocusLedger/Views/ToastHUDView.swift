@@ -27,7 +27,7 @@ struct ToastHUDView: View {
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(toast.tint)
 
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .center, spacing: 1) {
                         Text(toast.title)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(.primary)
@@ -38,8 +38,7 @@ struct ToastHUDView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-
-                    Spacer(minLength: 0)
+                    .multilineTextAlignment(.center)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)

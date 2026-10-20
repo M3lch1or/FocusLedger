@@ -149,7 +149,7 @@ private final class StatusBarController: NSObject, NSMenuDelegate {
             let stopTitle: String
             switch model.phase {
             case .focusing, .focusPaused:
-                stopTitle = "中断专注并开始休息"
+                stopTitle = model.isExtraFocus ? "结束额外专注" : "中断专注并开始休息"
             case .awaitingFocusDecision:
                 stopTitle = "开始休息"
             case .resting, .restPaused:

@@ -574,6 +574,12 @@ struct StatisticsView: View {
                         .padding(.vertical, 2)
                         .background(Color.orange.opacity(0.12), in: Capsule())
                     }
+
+                    if let extra = session.extraFocusedSeconds, extra > 0 {
+                        Text("+额外完成 \(DurationText.readable(extra))")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.green)
+                    }
                 }
 
                 Text(sessionTimeString(for: session))

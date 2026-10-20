@@ -160,6 +160,8 @@ public struct FocusSession: Identifiable, Codable, Equatable, Sendable {
     /// Nil means an older record without exact pause/resume intervals.
     public var focusSegments: [TimedSegment]?
     public var restSegments: [TimedSegment]?
+    /// Additional focus after completing the original goal; nil for legacy records.
+    public var extraFocusedSeconds: TimeInterval?
 
     public init(
         id: UUID = UUID(),
@@ -176,7 +178,8 @@ public struct FocusSession: Identifiable, Codable, Equatable, Sendable {
         completed: Bool,
         restedSeconds: TimeInterval? = nil,
         focusSegments: [TimedSegment]? = nil,
-        restSegments: [TimedSegment]? = nil
+        restSegments: [TimedSegment]? = nil,
+        extraFocusedSeconds: TimeInterval? = nil
     ) {
         self.id = id
         self.areaID = areaID
@@ -193,6 +196,7 @@ public struct FocusSession: Identifiable, Codable, Equatable, Sendable {
         self.restedSeconds = restedSeconds
         self.focusSegments = focusSegments
         self.restSegments = restSegments
+        self.extraFocusedSeconds = extraFocusedSeconds
     }
 }
 
@@ -231,6 +235,19 @@ public struct ActiveRun: Codable, Equatable, Sendable {
     public var pausedRemainingSeconds: TimeInterval
     public var plannedFocusSeconds: TimeInterval
     public var restSeconds: TimeInterval
+    /// Banked focus when the original goal was completed, before any extensions.
+    public var completedFocusGoalSeconds: TimeInterval?
+    /// Duration of the current extension, used by its countdown ring.
+    public var extensionFocusSeconds: TimeInterval?
+
+    public var hasCompletedFocusGoal: Bool {
+        completedFocusGoalSeconds != nil || (plannedFocusSeconds > 0 && accumulatedFocusSeconds >= plannedFocusSeconds)
+    }
+
+    public var extraFocusedSeconds: TimeInterval {
+        guard hasCompletedFocusGoal else { return 0 }
+        return max(0, accumulatedFocusSeconds - (completedFocusGoalSeconds ?? plannedFocusSeconds))
+    }
     /// The focus record to update when this run's rest ends.
     public var focusSessionID: UUID?
     /// Optional for backward compatibility with runs created before exact interval tracking.
@@ -254,7 +271,9 @@ public struct ActiveRun: Codable, Equatable, Sendable {
         restSeconds: TimeInterval,
         focusSessionID: UUID? = nil,
         focusSegments: [TimedSegment]? = nil,
-        restSegments: [TimedSegment]? = nil
+        restSegments: [TimedSegment]? = nil,
+        completedFocusGoalSeconds: TimeInterval? = nil,
+        extensionFocusSeconds: TimeInterval? = nil
     ) {
         self.phase = phase
         self.areaID = areaID
@@ -273,6 +292,8 @@ public struct ActiveRun: Codable, Equatable, Sendable {
         self.focusSessionID = focusSessionID
         self.focusSegments = focusSegments
         self.restSegments = restSegments
+        self.completedFocusGoalSeconds = completedFocusGoalSeconds
+        self.extensionFocusSeconds = extensionFocusSeconds
     }
 }
 
@@ -299,6 +320,7 @@ public struct AppData: Codable, Equatable, Sendable {
     public var focusMinutePresets: [Int]
     public var restMinutePresets: [Int]
     public var colorGroups: [ColorGroupCard]
+    public var extraFocusMinutePresets: [Int]
 
     public init(
         areas: [FocusArea] = [],
@@ -311,7 +333,8 @@ public struct AppData: Codable, Equatable, Sendable {
         activeRun: ActiveRun? = nil,
         focusMinutePresets: [Int] = [25, 45, 50, 60, 90],
         restMinutePresets: [Int] = [5, 10, 15, 20],
-        colorGroups: [ColorGroupCard] = ColorGroupCard.defaults
+        colorGroups: [ColorGroupCard] = ColorGroupCard.defaults,
+        extraFocusMinutePresets: [Int] = [5]
     ) {
         self.areas = areas
         self.sessions = sessions
@@ -324,6 +347,7 @@ public struct AppData: Codable, Equatable, Sendable {
         self.focusMinutePresets = focusMinutePresets
         self.restMinutePresets = restMinutePresets
         self.colorGroups = colorGroups
+        self.extraFocusMinutePresets = extraFocusMinutePresets
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -338,6 +362,7 @@ public struct AppData: Codable, Equatable, Sendable {
         case focusMinutePresets
         case restMinutePresets
         case colorGroups
+        case extraFocusMinutePresets
     }
 
     /// Decoded field by field so that files written before a field existed still
@@ -358,5 +383,9 @@ public struct AppData: Codable, Equatable, Sendable {
         focusMinutePresets = try container.decodeIfPresent([Int].self, forKey: .focusMinutePresets) ?? [25, 45, 50, 60, 90]
         restMinutePresets = try container.decodeIfPresent([Int].self, forKey: .restMinutePresets) ?? [5, 10, 15, 20]
         colorGroups = try container.decodeIfPresent([ColorGroupCard].self, forKey: .colorGroups) ?? ColorGroupCard.defaults
+        extraFocusMinutePresets = Array(Set(
+            (try container.decodeIfPresent([Int].self, forKey: .extraFocusMinutePresets) ?? [5])
+                .filter { (1...240).contains($0) }
+        )).sorted()
     }
 }

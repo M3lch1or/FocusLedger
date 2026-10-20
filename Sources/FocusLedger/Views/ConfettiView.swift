@@ -32,8 +32,8 @@ struct ConfettiView: View {
                             let t = elapsed
                             // 物理抛物线计算：初始向上冲量 + 重力下坠 + 空气阻力
                             let drag = pow(0.96, t * 60)
-                            let currentX = particle.startX + particle.vx * t * drag
-                            let currentY = particle.startY + particle.vy * t * drag + 0.5 * 620 * t * t
+                            let currentX = size.width / 2 + particle.offsetX + particle.vx * t * drag
+                            let currentY = size.height * 0.28 + particle.offsetY + particle.vy * t * drag + 0.5 * 620 * t * t
                             let currentRotation = particle.rotation + particle.vRot * t
 
                             // 后半程平滑淡出
@@ -82,7 +82,6 @@ struct ConfettiView: View {
             }
         }
         .allowsHitTesting(false)
-        .ignoresSafeArea()
         .onChange(of: trigger) { _, newTrigger in
             if newTrigger > 0 {
                 launchCannon()
@@ -98,15 +97,14 @@ struct ConfettiView: View {
         isEmitting = true
         var newParticles: [ConfettiParticle] = []
 
-        // 在窗口中上部左右双侧爆发喷射
+        // 围绕内容区域中上部的中心发射，粒子仅保存相对偏移。
         let baseCount = 75
         for i in 0..<baseCount {
             let color = colors[i % colors.count]
             let shapeKind: ConfettiShape = (i % 3 == 0) ? .ribbon : (i % 3 == 1 ? .rectangle : .circle)
 
-            // 发射源：屏幕顶部中央偏下
-            let startX = 470.0 + Double.random(in: -90...90)
-            let startY = 160.0 + Double.random(in: -20...30)
+            let offsetX = Double.random(in: -90...90)
+            let offsetY = Double.random(in: -20...30)
 
             // 爆发角度分布：向上向四周放射
             let angle = Double.random(in: -Double.pi * 0.95 ... -Double.pi * 0.05)
@@ -132,8 +130,8 @@ struct ConfettiView: View {
 
             newParticles.append(
                 ConfettiParticle(
-                    startX: startX,
-                    startY: startY,
+                    offsetX: offsetX,
+                    offsetY: offsetY,
                     vx: vx,
                     vy: vy,
                     rotation: Double.random(in: 0...360),
@@ -165,8 +163,8 @@ private enum ConfettiShape {
 
 private struct ConfettiParticle: Identifiable {
     let id = UUID()
-    let startX: Double
-    let startY: Double
+    let offsetX: Double
+    let offsetY: Double
     let vx: Double
     let vy: Double
     let rotation: Double

@@ -21,12 +21,6 @@ struct RootView: View {
         } message: {
             Text(model.errorMessage ?? "未知错误")
         }
-        .overlay {
-            ConfettiView(trigger: $model.confettiTrigger)
-        }
-        .overlay {
-            ToastHUDView(toast: model.currentToast)
-        }
     }
 }
 
@@ -88,5 +82,19 @@ private struct LedgerPages: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(navigation.selectedPage.title)
+        .overlay {
+            LedgerCelebrationOverlay()
+        }
+    }
+}
+
+private struct LedgerCelebrationOverlay: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        ZStack {
+            ConfettiView(trigger: $model.confettiTrigger)
+            ToastHUDView(toast: model.currentToast)
+        }
     }
 }

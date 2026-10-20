@@ -3,6 +3,12 @@ import SwiftUI
 
 struct TimerPageView: View {
     @EnvironmentObject private var model: AppModel
+    @State private var extraFocusMinutes = 5
+
+    private var selectedExtraFocusMinutes: Int? {
+        model.extraFocusMinutePresets.contains(extraFocusMinutes)
+            ? extraFocusMinutes : model.extraFocusMinutePresets.first
+    }
 
     var body: some View {
         ScrollView {
@@ -44,6 +50,11 @@ struct TimerPageView: View {
             .padding(.vertical, 36)
             .frame(maxWidth: .infinity)
             .animation(.snappy(duration: 0.35), value: model.phase)
+        }
+        .onChange(of: model.extraFocusMinutePresets) { _, presets in
+            if !presets.contains(extraFocusMinutes) {
+                extraFocusMinutes = presets.first ?? 0
+            }
         }
     }
 
@@ -202,7 +213,7 @@ struct TimerPageView: View {
                         .controlSize(.large)
                 }
 
-                Button("中断专注", systemImage: "stop.fill", role: .destructive) {
+                Button(model.isExtraFocus ? "结束额外专注" : "中断专注", systemImage: "stop.fill", role: model.isExtraFocus ? nil : .destructive) {
                     model.interruptCurrentPhase()
                 }
                 .buttonStyle(.bordered)
@@ -239,12 +250,9 @@ struct TimerPageView: View {
 
                 Text("🎉 专注达成！太棒了")
                     .font(.system(size: 25, weight: .bold))
-
-                Text("\(fullTitle)已投入 \(DurationText.readable(model.currentFocusedSeconds))，稍作调整让大脑恢复精力。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
+            .frame(maxWidth: .infinity)
 
             // Quick Achievement Stats Cards
             let todaySessions = FocusStatistics.sessions(
@@ -258,10 +266,13 @@ struct TimerPageView: View {
                 dayStartHour: model.dayStartHour
             ))
 
-            HStack(spacing: 12) {
-                celebrationStatPill(icon: "hourglass", title: "本次投入", value: DurationText.readable(model.currentFocusedSeconds), color: Color(hex: areaColorHex))
-                celebrationStatPill(icon: "flame.fill", title: "连续打卡", value: "\(streak) 天", color: .orange)
+            FlowLayout(spacing: 12, alignment: .center) {
                 celebrationStatPill(icon: "checkmark.circle.fill", title: "今日累计", value: DurationText.readable(todayFocusSeconds), color: .green)
+                celebrationStatPill(icon: "flame.fill", title: "连续打卡", value: "\(streak) 天", color: .orange)
+                celebrationStatPill(icon: "hourglass", title: "本次投入", value: DurationText.readable(model.currentFocusedSeconds), color: Color(hex: areaColorHex))
+                if model.currentExtraFocusedSeconds > 0 {
+                    celebrationStatPill(icon: "plus.circle.fill", title: "额外完成", value: DurationText.readable(model.currentExtraFocusedSeconds), color: .green)
+                }
             }
 
             // Area attribution menu
@@ -311,37 +322,21 @@ struct TimerPageView: View {
 
             // Action Buttons
             VStack(spacing: 12) {
-                HStack(spacing: 12) {
-                    Button {
-                        model.beginRest()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "cup.and.saucer.fill")
-                            Text("开始休息 (\(model.restMinutes) 分钟)")
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-
-                    Button {
-                        model.triggerCelebration()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "sparkles")
-                                .foregroundStyle(.orange)
-                            Text("放彩带 🎊")
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    .help("点击再次播放粒子庆祝彩带")
-
-                    Button("再专注 5 分钟", systemImage: "plus.circle") {
-                        model.extendFocusByFiveMinutes()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                }
+                EditablePresetPills(
+                    selectedMinutes: Binding(
+                        get: { selectedExtraFocusMinutes ?? 0 },
+                        set: { extraFocusMinutes = $0 }
+                    ),
+                    presets: model.extraFocusMinutePresets,
+                    accentColor: Color.brand,
+                    range: 1...240,
+                    onSelect: { extraFocusMinutes = $0 },
+                    onAdd: { model.addExtraFocusPreset($0) },
+                    onRemove: { model.removeExtraFocusPreset($0) },
+                    onReset: { model.extraFocusMinutePresets = [5] },
+                    alignment: .center,
+                    leadingContent: completionPrimaryActions
+                )
 
                 Button("结束本轮，不休息") { model.finishWithoutRest() }
                     .buttonStyle(.plain)
@@ -353,6 +348,44 @@ struct TimerPageView: View {
         .padding(.vertical, 8)
         .onAppear {
             model.triggerCelebration()
+        }
+    }
+
+    private var completionPrimaryActions: some View {
+        Group {
+            Button {
+                model.beginRest()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "cup.and.saucer.fill")
+                    Text("开始休息 (\(model.restMinutes) 分钟)")
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+
+            Button {
+                model.triggerCelebration()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(.orange)
+                    Text("放彩带 🎊")
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .help("点击再次播放粒子庆祝彩带")
+
+            Button("再专注一下", systemImage: "plus.circle") {
+                if let minutes = selectedExtraFocusMinutes {
+                    model.extendFocus(minutes: minutes)
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .disabled(selectedExtraFocusMinutes == nil)
+            .help("按选中的时长开始额外专注")
         }
     }
 
@@ -619,7 +652,8 @@ private struct TimerConfigurationCard: View {
                     onSelect: { model.focusMinutes = $0 },
                     onAdd: { model.addFocusPreset($0) },
                     onRemove: { model.removeFocusPreset($0) },
-                    onReset: { model.resetFocusPresets() }
+                    onReset: { model.resetFocusPresets() },
+                    leadingContent: EmptyView()
                 )
             }
 
@@ -650,7 +684,8 @@ private struct TimerConfigurationCard: View {
                     onSelect: { model.restMinutes = $0 },
                     onAdd: { model.addRestPreset($0) },
                     onRemove: { model.removeRestPreset($0) },
-                    onReset: { model.resetRestPresets() }
+                    onReset: { model.resetRestPresets() },
+                    leadingContent: EmptyView()
                 )
             }
         }
@@ -734,7 +769,7 @@ private struct DurationInput: View {
 }
 
 // MARK: - Editable Preset Pills
-private struct EditablePresetPills: View {
+private struct EditablePresetPills<LeadingContent: View>: View {
     @Binding var selectedMinutes: Int
     let presets: [Int]
     let accentColor: Color
@@ -743,13 +778,16 @@ private struct EditablePresetPills: View {
     let onAdd: (Int) -> Void
     let onRemove: (Int) -> Void
     let onReset: () -> Void
+    var alignment: HorizontalAlignment = .leading
+    let leadingContent: LeadingContent
 
     @State private var isEditing = false
     @State private var isShowingAddPopover = false
     @State private var newMinutesInput: String = ""
 
     var body: some View {
-        FlowLayout(spacing: 6) {
+        FlowLayout(spacing: 6, alignment: alignment, verticalAlignment: .center) {
+            leadingContent
             ForEach(presets, id: \.self) { mins in
                 let isSelected = selectedMinutes == mins
                 HStack(spacing: 4) {
@@ -807,7 +845,7 @@ private struct EditablePresetPills: View {
 
             // "+" 添加预设按钮
             Button {
-                newMinutesInput = !presets.contains(selectedMinutes) ? "\(selectedMinutes)" : ""
+                newMinutesInput = range.contains(selectedMinutes) && !presets.contains(selectedMinutes) ? "\(selectedMinutes)" : ""
                 isShowingAddPopover = true
             } label: {
                 HStack(spacing: 3) {
@@ -843,7 +881,7 @@ private struct EditablePresetPills: View {
                             .disabled(Int(newMinutesInput) == nil || !range.contains(Int(newMinutesInput) ?? 0))
                     }
 
-                    if !presets.contains(selectedMinutes) {
+                    if range.contains(selectedMinutes) && !presets.contains(selectedMinutes) {
                         Button {
                             onAdd(selectedMinutes)
                             isShowingAddPopover = false
@@ -922,12 +960,14 @@ private struct PageHeading: View {
 
             Text(title)
                 .font(.largeTitle.bold())
+                .multilineTextAlignment(.center)
 
             Text(subtitle)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
         }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -955,7 +995,9 @@ private struct ProgressRingCard: View {
 
     private var caption: String {
         mode == .focus
-            ? "已专注 \(DurationText.readable(model.currentFocusedSeconds)) · 保持心流"
+            ? (model.isExtraFocus
+                ? "原定目标已达成 · 额外专注中"
+                : "已专注 \(DurationText.readable(model.currentFocusedSeconds)) · 保持心流")
             : "身心调节中 · 休息时间不计入专注统计"
     }
 

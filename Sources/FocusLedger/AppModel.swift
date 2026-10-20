@@ -50,6 +50,7 @@ final class AppModel: ObservableObject {
     let clock = Clock()
 
     private let store: any AppDataStoring
+    private let systemEffectsEnabled: Bool
     private var statisticsCache: [AnyHashable: Any] = [:]
     private lazy var dataWriter = CoalescingAppDataWriter(store: store) { [weak self] error in
         Task { @MainActor [weak self] in
@@ -71,8 +72,9 @@ final class AppModel: ObservableObject {
         dataWriter.flush()
     }
 
-    init(store: any AppDataStoring = JSONAppDataStore()) {
+    init(store: any AppDataStoring = JSONAppDataStore(), systemEffectsEnabled: Bool = true) {
         self.store = store
+        self.systemEffectsEnabled = systemEffectsEnabled
         let savedThemeRaw = UserDefaults.standard.string(forKey: Self.themeStorageKey)
         self.theme = savedThemeRaw.flatMap(AppTheme.init(rawValue:)) ?? .system
 
@@ -192,6 +194,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    var extraFocusMinutePresets: [Int] {
+        get { data.extraFocusMinutePresets.sorted() }
+        set {
+            data.extraFocusMinutePresets = Array(Set(newValue.filter { (1...240).contains($0) })).sorted()
+            persist()
+        }
+    }
+
+    func addExtraFocusPreset(_ minutes: Int) {
+        guard (1...240).contains(minutes) else { return }
+        extraFocusMinutePresets = extraFocusMinutePresets + [minutes]
+    }
+
+    func removeExtraFocusPreset(_ minutes: Int) {
+        extraFocusMinutePresets = extraFocusMinutePresets.filter { $0 != minutes }
+    }
+
     func addFocusPreset(_ minutes: Int) {
         var current = focusMinutePresets
         if !current.contains(minutes) && minutes >= 1 && minutes <= 240 {
@@ -271,7 +290,7 @@ final class AppModel: ObservableObject {
         let total: TimeInterval
         switch run.phase {
         case .focusing, .focusPaused, .awaitingFocusDecision:
-            total = run.plannedFocusSeconds
+            total = run.extensionFocusSeconds ?? run.plannedFocusSeconds
         case .resting, .restPaused, .awaitingRestDecision:
             total = run.restSeconds
         case .idle:
@@ -314,6 +333,16 @@ final class AppModel: ObservableObject {
         default:
             return 0
         }
+    }
+
+    var isExtraFocus: Bool {
+        guard let run = data.activeRun, [.focusing, .focusPaused, .awaitingFocusDecision].contains(run.phase) else { return false }
+        return run.completedFocusGoalSeconds != nil || run.hasCompletedFocusGoal
+    }
+
+    var currentExtraFocusedSeconds: TimeInterval {
+        guard let run = data.activeRun, isExtraFocus else { return 0 }
+        return max(0, currentFocusedSeconds - (run.completedFocusGoalSeconds ?? run.plannedFocusSeconds))
     }
 
     func addArea(name: String, colorHex: String, initialProjects: [String] = []) {
@@ -585,7 +614,7 @@ final class AppModel: ObservableObject {
             focusSegments: []
         )
         persist()
-        NotificationService.requestAuthorization()
+        if systemEffectsEnabled { NotificationService.requestAuthorization() }
         scheduleCurrentNotification()
         showToast(
             icon: "brain.head.profile",
@@ -612,7 +641,7 @@ final class AppModel: ObservableObject {
             return
         }
         data.activeRun = run
-        NotificationService.cancelTimerNotification()
+        cancelTimerNotification()
         persist()
     }
 
@@ -636,17 +665,22 @@ final class AppModel: ObservableObject {
         scheduleCurrentNotification()
     }
 
-    func extendFocusByFiveMinutes() {
+    func extendFocus(minutes: Int) {
+        guard (1...240).contains(minutes) else { return }
         guard var run = data.activeRun, run.phase == .awaitingFocusDecision else { return }
         let start = Date()
+        if run.completedFocusGoalSeconds == nil {
+            run.completedFocusGoalSeconds = run.plannedFocusSeconds
+        }
+        run.extensionFocusSeconds = TimeInterval(minutes * 60)
         clock.refreshNow()
         run.phase = .focusing
         run.segmentStartedAt = start
-        run.targetEndAt = start.addingTimeInterval(5 * 60)
+        run.targetEndAt = start.addingTimeInterval(TimeInterval(minutes * 60))
         data.activeRun = run
         persist()
         scheduleCurrentNotification()
-        WindowCoordinator.hideMainWindow()
+        if systemEffectsEnabled { WindowCoordinator.hideMainWindow() }
     }
 
     func beginRest() {
@@ -660,13 +694,15 @@ final class AppModel: ObservableObject {
         guard let run = data.activeRun, run.phase == .awaitingFocusDecision else { return }
         _ = recordFocusSession(run: run, completed: true, endedAt: Date())
         data.activeRun = nil
-        NotificationService.cancelTimerNotification()
+        cancelTimerNotification()
         persist()
         triggerCelebration()
         showToast(
             icon: "checkmark.seal.fill",
             title: "本轮专注圆满达成",
-            subtitle: "\(run.areaName) · 记录已入账",
+            subtitle: run.extraFocusedSeconds > 0
+                ? "\(run.areaName) · +额外完成 \(DurationText.readable(run.extraFocusedSeconds))"
+                : "\(run.areaName) · 记录已入账",
             tint: Color.brand
         )
     }
@@ -675,13 +711,13 @@ final class AppModel: ObservableObject {
         guard data.activeRun?.phase == .awaitingRestDecision else { return }
         data.activeRun = nil
         startFocus()
-        WindowCoordinator.hideMainWindow()
+        if systemEffectsEnabled { WindowCoordinator.hideMainWindow() }
     }
 
     func finishRest() {
         guard data.activeRun?.phase == .awaitingRestDecision else { return }
         data.activeRun = nil
-        NotificationService.cancelTimerNotification()
+        cancelTimerNotification()
         persist()
     }
 
@@ -694,6 +730,21 @@ final class AppModel: ObservableObject {
                 let moment = Date()
                 finalRun.accumulatedFocusSeconds += elapsedFocusSeconds(of: run, at: moment)
                 appendSegment(&finalRun.focusSegments, from: run.segmentStartedAt, until: moment, deadline: run.targetEndAt)
+            }
+            if finalRun.hasCompletedFocusGoal {
+                finalRun.phase = .awaitingFocusDecision
+                finalRun.pausedRemainingSeconds = 0
+                data.activeRun = finalRun
+                cancelTimerNotification()
+                persist()
+                showTimerPage()
+                showToast(
+                    icon: "checkmark.seal.fill",
+                    title: finalRun.extraFocusedSeconds > 0 ? "额外专注已完成" : "本轮专注已完成",
+                    subtitle: finalRun.extraFocusedSeconds > 0 ? "+额外完成 \(DurationText.readable(finalRun.extraFocusedSeconds))" : "原定目标已达成",
+                    tint: .green
+                )
+                return
             }
             let sessionID = recordFocusSession(run: finalRun, completed: false, endedAt: Date(), includeZero: true)
             // Interrupting focus still leads into the rest that follows it.
@@ -709,7 +760,7 @@ final class AppModel: ObservableObject {
             break
         }
         data.activeRun = nil
-        NotificationService.cancelTimerNotification()
+        cancelTimerNotification()
         persist()
         showTimerPage()
     }
@@ -730,7 +781,7 @@ final class AppModel: ObservableObject {
         data.activeRun = next
         persist()
         scheduleCurrentNotification()
-        WindowCoordinator.hideMainWindow()
+        if systemEffectsEnabled { WindowCoordinator.hideMainWindow() }
     }
 
     func dailySessions(on day: Date) -> [FocusSession] {
@@ -783,8 +834,10 @@ final class AppModel: ObservableObject {
             triggerCelebration()
             showToast(
                 icon: "checkmark.seal.fill",
-                title: "专注时间到！太棒了 🎉",
-                subtitle: "\(run.areaName) 专注圆满完成",
+                title: run.completedFocusGoalSeconds != nil ? "额外专注完成！太棒了 🎉" : "专注时间到！太棒了 🎉",
+                subtitle: run.extraFocusedSeconds > 0
+                    ? "\(run.areaName) · +额外完成 \(DurationText.readable(run.extraFocusedSeconds))"
+                    : "\(run.areaName) 专注圆满完成",
                 tint: .orange
             )
         case .resting:
@@ -806,7 +859,7 @@ final class AppModel: ObservableObject {
 
     private func showTimerPage() {
         selectedPage = .timer
-        WindowCoordinator.showMainWindow()
+        if systemEffectsEnabled { WindowCoordinator.showMainWindow() }
     }
 
     private func elapsedFocusSeconds(of run: ActiveRun, at moment: Date) -> TimeInterval {
@@ -848,9 +901,10 @@ final class AppModel: ObservableObject {
             endedAt: endedAt,
             focusedSeconds: run.accumulatedFocusSeconds,
             plannedSeconds: run.plannedFocusSeconds,
-            completed: completed,
+            completed: completed || run.hasCompletedFocusGoal,
             restedSeconds: 0,
-            focusSegments: run.focusSegments
+            focusSegments: run.focusSegments,
+            extraFocusedSeconds: run.hasCompletedFocusGoal ? run.extraFocusedSeconds : nil
         )
         data.sessions.append(session)
         return session.id
@@ -890,7 +944,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func cancelTimerNotification() {
+        if systemEffectsEnabled { NotificationService.cancelTimerNotification() }
+    }
+
     private func scheduleCurrentNotification() {
+        guard systemEffectsEnabled else { return }
         guard let run = data.activeRun else { return }
         let projectSuffix = (run.projectName?.isEmpty == false) ? "（\(run.projectName!)）" : ""
         switch run.phase {
