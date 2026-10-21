@@ -320,6 +320,10 @@ struct TimerPageView: View {
             .fixedSize()
             .help("若选错领域或子项目，可在此更正")
 
+            RestDurationConfiguration(title: "本次休息时长")
+                .padding(16)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+
             // Action Buttons
             VStack(spacing: 12) {
                 EditablePresetPills(
@@ -444,15 +448,29 @@ struct TimerPageView: View {
         VStack(spacing: 26) {
             PageHeading(
                 icon: "sparkles",
-                title: "休息结束，精力充沛",
-                subtitle: "可以微调下面的设置，也可以直接开始下一轮专注。",
+                title: "休息时间到",
+                subtitle: "还需要放松？可以继续休息，也可以开始下一轮专注。",
                 pulsesIcon: true
             )
+
+            VStack(spacing: 16) {
+                Text("本轮已休息 \(DurationText.readable(model.recordedRestSeconds))")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                RestDurationConfiguration(title: "继续休息时长")
+                Button("继续休息 (\(model.restMinutes) 分钟)", systemImage: "cup.and.saucer.fill") {
+                    model.continueRest(minutes: model.restMinutes)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+            }
+            .padding(20)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
 
             if model.areas.isEmpty {
                 Text("请先创建一个领域。")
             } else {
-                TimerConfigurationCard()
+                TimerConfigurationCard(showsRestDuration: false)
 
                 Button {
                     model.startNextFocus()
@@ -483,6 +501,7 @@ struct TimerPageView: View {
 // MARK: - Configuration Card with Visual Area Chips & Presets
 private struct TimerConfigurationCard: View {
     @EnvironmentObject private var model: AppModel
+    var showsRestDuration = true
     @State private var isAddingProject = false
     @State private var newProjectName = ""
 
@@ -657,36 +676,9 @@ private struct TimerConfigurationCard: View {
                 )
             }
 
-            Divider()
-
-            // Rest Minutes with Presets
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
-                    ConfigurationLabel(title: "休息时长", systemImage: "cup.and.saucer")
-                    Spacer()
-                    DurationInput(
-                        minutes: Binding(
-                            get: { model.restMinutes },
-                            set: { model.restMinutes = $0 }
-                        ),
-                        range: 1...120
-                    )
-                }
-
-                EditablePresetPills(
-                    selectedMinutes: Binding(
-                        get: { model.restMinutes },
-                        set: { model.restMinutes = $0 }
-                    ),
-                    presets: model.restMinutePresets,
-                    accentColor: Color.green,
-                    range: 1...120,
-                    onSelect: { model.restMinutes = $0 },
-                    onAdd: { model.addRestPreset($0) },
-                    onRemove: { model.removeRestPreset($0) },
-                    onReset: { model.resetRestPresets() },
-                    leadingContent: EmptyView()
-                )
+            if showsRestDuration {
+                Divider()
+                RestDurationConfiguration()
             }
         }
         .padding(22)
@@ -764,6 +756,37 @@ private struct DurationInput: View {
             minutes = range.lowerBound
         } else {
             minutes = max(range.lowerBound, minutes - 5)
+        }
+    }
+}
+
+/// The same rest control is available before focus, after focus, and before
+/// continuing an expired rest countdown.
+private struct RestDurationConfiguration: View {
+    @EnvironmentObject private var model: AppModel
+    var title = "休息时长"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                ConfigurationLabel(title: title, systemImage: "cup.and.saucer")
+                Spacer()
+                DurationInput(
+                    minutes: Binding(get: { model.restMinutes }, set: { model.restMinutes = $0 }),
+                    range: 1...120
+                )
+            }
+            EditablePresetPills(
+                selectedMinutes: Binding(get: { model.restMinutes }, set: { model.restMinutes = $0 }),
+                presets: model.restMinutePresets,
+                accentColor: .green,
+                range: 1...120,
+                onSelect: { model.restMinutes = $0 },
+                onAdd: { model.addRestPreset($0) },
+                onRemove: { model.removeRestPreset($0) },
+                onReset: { model.resetRestPresets() },
+                leadingContent: EmptyView()
+            )
         }
     }
 }

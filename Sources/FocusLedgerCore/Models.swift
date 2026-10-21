@@ -239,6 +239,8 @@ public struct ActiveRun: Codable, Equatable, Sendable {
     public var completedFocusGoalSeconds: TimeInterval?
     /// Duration of the current extension, used by its countdown ring.
     public var extensionFocusSeconds: TimeInterval?
+    /// Rest already completed before the current rest countdown; nil for legacy runs.
+    public var accumulatedRestSeconds: TimeInterval?
 
     public var hasCompletedFocusGoal: Bool {
         completedFocusGoalSeconds != nil || (plannedFocusSeconds > 0 && accumulatedFocusSeconds >= plannedFocusSeconds)
@@ -273,7 +275,8 @@ public struct ActiveRun: Codable, Equatable, Sendable {
         focusSegments: [TimedSegment]? = nil,
         restSegments: [TimedSegment]? = nil,
         completedFocusGoalSeconds: TimeInterval? = nil,
-        extensionFocusSeconds: TimeInterval? = nil
+        extensionFocusSeconds: TimeInterval? = nil,
+        accumulatedRestSeconds: TimeInterval? = nil
     ) {
         self.phase = phase
         self.areaID = areaID
@@ -294,6 +297,7 @@ public struct ActiveRun: Codable, Equatable, Sendable {
         self.restSegments = restSegments
         self.completedFocusGoalSeconds = completedFocusGoalSeconds
         self.extensionFocusSeconds = extensionFocusSeconds
+        self.accumulatedRestSeconds = accumulatedRestSeconds
     }
 }
 

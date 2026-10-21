@@ -684,10 +684,36 @@ final class AppModel: ObservableObject {
     }
 
     func beginRest() {
-        guard let run = data.activeRun, run.phase == .awaitingFocusDecision else { return }
+        guard var run = data.activeRun, run.phase == .awaitingFocusDecision else { return }
+        run.restSeconds = TimeInterval(restMinutes * 60)
         let sessionID = recordFocusSession(run: run, completed: true, endedAt: Date(), includeZero: true)
         enterRest(closing: run, focusSessionID: sessionID)
         showToast(icon: "cup.and.saucer.fill", title: "休息调节已开始", subtitle: "离开屏幕，放松身心", tint: .green)
+    }
+
+    var recordedRestSeconds: TimeInterval {
+        guard let run = data.activeRun else { return 0 }
+        return data.sessions.first { $0.id == run.focusSessionID }?.restedSeconds
+            ?? run.accumulatedRestSeconds ?? 0
+    }
+
+    func continueRest(minutes: Int) {
+        guard (1...120).contains(minutes), var run = data.activeRun,
+              run.phase == .awaitingRestDecision else { return }
+        let record = data.sessions.first { $0.id == run.focusSessionID }
+        run.accumulatedRestSeconds = run.accumulatedRestSeconds ?? record?.restedSeconds ?? run.restSeconds
+        run.restSegments = record?.restSegments ?? run.restSegments
+        let start = Date()
+        run.phase = .resting
+        run.restSeconds = TimeInterval(minutes * 60)
+        run.segmentStartedAt = start
+        run.targetEndAt = start.addingTimeInterval(run.restSeconds)
+        run.pausedRemainingSeconds = 0
+        clock.refreshNow()
+        data.activeRun = run
+        persist()
+        scheduleCurrentNotification()
+        if systemEffectsEnabled { WindowCoordinator.hideMainWindow() }
     }
 
     func finishWithoutRest() {
@@ -751,11 +777,21 @@ final class AppModel: ObservableObject {
             enterRest(closing: finalRun, focusSessionID: sessionID)
             return
         case .awaitingFocusDecision:
-            let sessionID = recordFocusSession(run: run, completed: true, endedAt: Date(), includeZero: true)
-            enterRest(closing: run, focusSessionID: sessionID)
+            beginRest()
             return
         case .resting, .restPaused:
-            recordRest(run: run, endedAt: Date())
+            let moment = Date()
+            recordRest(run: run, endedAt: moment)
+            var finished = run
+            finished.accumulatedRestSeconds = totalRestSeconds(for: run, at: moment)
+            finished.restSegments = data.sessions.first { $0.id == run.focusSessionID }?.restSegments ?? run.restSegments
+            finished.phase = .awaitingRestDecision
+            finished.pausedRemainingSeconds = 0
+            data.activeRun = finished
+            cancelTimerNotification()
+            persist()
+            showTimerPage()
+            return
         case .awaitingRestDecision, .idle:
             break
         }
@@ -778,6 +814,7 @@ final class AppModel: ObservableObject {
         next.pausedRemainingSeconds = 0
         next.focusSessionID = focusSessionID
         next.restSegments = []
+        next.accumulatedRestSeconds = 0
         data.activeRun = next
         persist()
         scheduleCurrentNotification()
@@ -842,6 +879,8 @@ final class AppModel: ObservableObject {
             )
         case .resting:
             recordRest(run: run, endedAt: run.targetEndAt)
+            run.accumulatedRestSeconds = totalRestSeconds(for: run, at: run.targetEndAt)
+            run.restSegments = data.sessions.first { $0.id == run.focusSessionID }?.restSegments ?? run.restSegments
             run.phase = .awaitingRestDecision
             data.activeRun = run
             persist()
@@ -910,13 +949,17 @@ final class AppModel: ObservableObject {
         return session.id
     }
 
-    private func recordRest(run: ActiveRun, endedAt: Date) {
-        guard let sessionID = run.focusSessionID,
-              let index = data.sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+    private func totalRestSeconds(for run: ActiveRun, at endedAt: Date) -> TimeInterval {
         let remaining = run.phase == .restPaused
             ? run.pausedRemainingSeconds
             : max(0, run.targetEndAt.timeIntervalSince(endedAt))
-        data.sessions[index].restedSeconds = min(run.restSeconds, max(0, run.restSeconds - remaining))
+        return (run.accumulatedRestSeconds ?? 0) + min(run.restSeconds, max(0, run.restSeconds - remaining))
+    }
+
+    private func recordRest(run: ActiveRun, endedAt: Date) {
+        guard let sessionID = run.focusSessionID,
+              let index = data.sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+        data.sessions[index].restedSeconds = totalRestSeconds(for: run, at: endedAt)
         var segments = run.restSegments
         if run.phase == .resting {
             appendSegment(&segments, from: run.segmentStartedAt, until: endedAt, deadline: run.targetEndAt)
