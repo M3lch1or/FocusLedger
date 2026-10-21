@@ -248,9 +248,22 @@ struct TimerPageView: View {
                         .symbolEffect(.bounce, value: model.confettiTrigger)
                 }
 
-                Text("🎉 专注达成！太棒了")
-                    .font(.system(size: 25, weight: .bold))
-                    .multilineTextAlignment(.center)
+                HStack(spacing: 10) {
+                    Text("🎉 专注达成！太棒了")
+                        .font(.system(size: 25, weight: .bold))
+                        .multilineTextAlignment(.center)
+
+                    Button {
+                        model.triggerCelebration()
+                    } label: {
+                        Image(systemName: "sparkles")
+                            .font(.title3)
+                            .foregroundStyle(.orange)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("放彩带")
+                    .help("点击再次播放粒子庆祝彩带")
+                }
             }
             .frame(maxWidth: .infinity)
 
@@ -320,33 +333,16 @@ struct TimerPageView: View {
             .fixedSize()
             .help("若选错领域或子项目，可在此更正")
 
-            RestDurationConfiguration(title: "本次休息时长")
-                .padding(16)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-
-            // Action Buttons
-            VStack(spacing: 12) {
-                EditablePresetPills(
-                    selectedMinutes: Binding(
-                        get: { selectedExtraFocusMinutes ?? 0 },
-                        set: { extraFocusMinutes = $0 }
-                    ),
-                    presets: model.extraFocusMinutePresets,
-                    accentColor: Color.brand,
-                    range: 1...240,
-                    onSelect: { extraFocusMinutes = $0 },
-                    onAdd: { model.addExtraFocusPreset($0) },
-                    onRemove: { model.removeExtraFocusPreset($0) },
-                    onReset: { model.extraFocusMinutePresets = [5] },
-                    alignment: .center,
-                    leadingContent: completionPrimaryActions
-                )
+            VStack(spacing: 16) {
+                HStack(alignment: .top, spacing: 20) {
+                    completionRestAction
+                    completionFocusAction
+                }
 
                 Button("结束本轮，不休息") { model.finishWithoutRest() }
                     .buttonStyle(.plain)
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .padding(.top, 4)
             }
         }
         .padding(.vertical, 8)
@@ -355,42 +351,80 @@ struct TimerPageView: View {
         }
     }
 
-    private var completionPrimaryActions: some View {
-        Group {
+    private var completionRestAction: some View {
+        VStack(spacing: 14) {
+            Text("本次休息时长")
+                .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
             Button {
                 model.beginRest()
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "cup.and.saucer.fill")
-                    Text("开始休息 (\(model.restMinutes) 分钟)")
-                }
+                Label("开始休息", systemImage: "cup.and.saucer.fill")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
+            .help("开始休息 \(model.restMinutes) 分钟")
+
+            EditablePresetPills(
+                selectedMinutes: Binding(get: { model.restMinutes }, set: { model.restMinutes = $0 }),
+                presets: model.restMinutePresets,
+                accentColor: .green,
+                range: 1...120,
+                onSelect: { model.restMinutes = $0 },
+                onAdd: { model.addRestPreset($0) },
+                onRemove: { model.removeRestPreset($0) },
+                onReset: { model.resetRestPresets() },
+                alignment: .center,
+                leadingContent: EmptyView()
+            )
+        }
+        .frame(maxWidth: .infinity)
+        .padding(16)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var completionFocusAction: some View {
+        VStack(spacing: 14) {
+            Text("追加专注时长")
+                .font(.headline)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             Button {
-                model.triggerCelebration()
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "sparkles")
-                        .foregroundStyle(.orange)
-                    Text("放彩带 🎊")
-                }
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
-            .help("点击再次播放粒子庆祝彩带")
-
-            Button("再专注一下", systemImage: "plus.circle") {
                 if let minutes = selectedExtraFocusMinutes {
                     model.extendFocus(minutes: minutes)
                 }
+            } label: {
+                Label("继续专注", systemImage: "plus.circle")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
             }
             .buttonStyle(.bordered)
             .controlSize(.large)
             .disabled(selectedExtraFocusMinutes == nil)
             .help("按选中的时长开始额外专注")
+
+            EditablePresetPills(
+                selectedMinutes: Binding(
+                    get: { selectedExtraFocusMinutes ?? 0 },
+                    set: { extraFocusMinutes = $0 }
+                ),
+                presets: model.extraFocusMinutePresets,
+                accentColor: Color.brand,
+                range: 1...240,
+                onSelect: { extraFocusMinutes = $0 },
+                onAdd: { model.addExtraFocusPreset($0) },
+                onRemove: { model.removeExtraFocusPreset($0) },
+                onReset: { model.extraFocusMinutePresets = [5] },
+                alignment: .center,
+                leadingContent: EmptyView()
+            )
         }
+        .frame(maxWidth: .infinity)
+        .padding(16)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func celebrationStatPill(icon: String, title: String, value: String, color: Color) -> some View {
