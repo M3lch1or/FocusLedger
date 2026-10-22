@@ -747,6 +747,30 @@ final class AppModel: ObservableObject {
         persist()
     }
 
+    func stopFocusWithoutRest() {
+        guard var run = data.activeRun else { return }
+        if run.phase == .awaitingFocusDecision {
+            finishWithoutRest()
+            return
+        }
+        guard run.phase == .focusing || run.phase == .focusPaused else { return }
+        let moment = Date()
+        if run.phase == .focusing {
+            run.accumulatedFocusSeconds += elapsedFocusSeconds(of: run, at: moment)
+            appendSegment(&run.focusSegments, from: run.segmentStartedAt, until: moment, deadline: run.targetEndAt)
+        }
+        recordFocusSession(run: run, completed: run.hasCompletedFocusGoal, endedAt: moment, includeZero: true)
+        data.activeRun = nil
+        cancelTimerNotification()
+        persist()
+        showToast(
+            icon: "stop.circle.fill",
+            title: "专注已停止",
+            subtitle: "\(run.areaName) · 记录已入账",
+            tint: Color.brand
+        )
+    }
+
     func interruptCurrentPhase() {
         guard let run = data.activeRun else { return }
         switch run.phase {

@@ -158,6 +158,9 @@ private final class StatusBarController: NSObject, NSMenuDelegate {
                 stopTitle = "结束本轮"
             }
             menu.addItem(item(title: stopTitle, action: #selector(interruptCurrentPhase)))
+            if model.phase == .focusing || model.phase == .focusPaused || model.phase == .awaitingFocusDecision {
+                menu.addItem(item(title: "停止专注，不休息", action: #selector(stopFocusWithoutRest)))
+            }
         } else {
             menu.addItem(item(title: "打开专注账本", action: #selector(showMainWindow)))
         }
@@ -230,6 +233,10 @@ private final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func interruptCurrentPhase() {
         model?.interruptCurrentPhase()
+    }
+
+    @objc private func stopFocusWithoutRest() {
+        model?.stopFocusWithoutRest()
     }
 
     @objc private func quit() {

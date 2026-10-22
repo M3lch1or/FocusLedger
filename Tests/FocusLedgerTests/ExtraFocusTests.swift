@@ -91,6 +91,51 @@ func endingExtraFocusRetainsCompletedGoalAndActualExtraTime(phase: TimerPhase) t
     model.flushPendingSaves()
 }
 
+@Test(arguments: [TimerPhase.focusing, .focusPaused], [false, true]) @MainActor
+func stoppingFocusWithoutRestRecordsActualTimeAndEndsRun(phase: TimerPhase, goalCompleted: Bool) throws {
+    let accumulated: TimeInterval = goalCompleted ? (phase == .focusPaused ? 3120 : 3000) : 1200
+    let fixture = try RunFixture(phase: phase, accumulated: accumulated, goalCompleted: goalCompleted)
+    defer { fixture.cleanUp() }
+    let model = AppModel(store: fixture.store, systemEffectsEnabled: false)
+
+    model.stopFocusWithoutRest()
+
+    #expect(model.phase == .idle)
+    #expect(model.activeRun == nil)
+    let record = try #require(model.sessions.first)
+    let expectedSeconds = accumulated + (phase == .focusing ? 120 : 0)
+    #expect(abs(record.focusedSeconds - expectedSeconds) < 1)
+    #expect(record.completed == goalCompleted)
+    #expect(record.restedSeconds == 0)
+    let segmentEnd = try #require(record.focusSegments?.last?.endedAt)
+    let expectedEnd = phase == .focusPaused
+        ? try #require(fixture.run.focusSegments?.last?.endedAt) : record.endedAt
+    #expect(abs(segmentEnd.timeIntervalSince(expectedEnd)) < 0.001)
+    if goalCompleted {
+        #expect(abs((record.extraFocusedSeconds ?? 0) - 120) < 1)
+    }
+    model.stopFocusWithoutRest()
+    #expect(model.sessions.count == 1)
+    model.flushPendingSaves()
+    let persisted = try fixture.store.load()
+    #expect(persisted.activeRun == nil)
+    #expect(persisted.sessions.count == 1)
+    #expect(persisted.sessions.first?.focusedSeconds == record.focusedSeconds)
+}
+
+@Test @MainActor func stoppingCompletedFocusWithoutRestFinishesRun() throws {
+    let fixture = try RunFixture(phase: .awaitingFocusDecision, accumulated: 3000, goalCompleted: false)
+    defer { fixture.cleanUp() }
+    let model = AppModel(store: fixture.store, systemEffectsEnabled: false)
+    model.stopFocusWithoutRest()
+    #expect(model.phase == .idle)
+    #expect(model.sessions.count == 1)
+    #expect(model.sessions.first?.completed == true)
+    #expect(model.sessions.first?.focusedSeconds == 3000)
+    #expect(model.sessions.first?.restedSeconds == 0)
+    model.flushPendingSaves()
+}
+
 @Test @MainActor func extensionUsesSelectedDurationAndKeepsOriginalGoalAcrossReload() throws {
     let fixture = try RunFixture(phase: .awaitingFocusDecision, accumulated: 3300, goalCompleted: true)
     defer { fixture.cleanUp() }
