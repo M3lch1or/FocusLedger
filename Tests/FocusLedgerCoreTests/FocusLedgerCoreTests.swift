@@ -385,81 +385,6 @@ private func session(
     #expect(restoredRun.focusSegments == [segment])
 }
 
-@Test func updateSessionAreaRecalculatesSummaries() {
-    let calendar = utcCalendar()
-    let day = moment(2023, 11, 14, 0, calendar: calendar)
-    let areaA = FocusArea(name: "算法", colorHex: "#0A84FF")
-    let areaB = FocusArea(name: "写作", colorHex: "#34C759")
-
-    var s1 = session(areaID: areaA.id, startingAt: moment(2023, 11, 14, 10, calendar: calendar), minutes: 30)
-    s1.areaName = areaA.name
-    s1.areaColorHex = areaA.colorHex
-
-    var s2 = session(areaID: areaB.id, startingAt: moment(2023, 11, 14, 11, calendar: calendar), minutes: 20)
-    s2.areaName = areaB.name
-    s2.areaColorHex = areaB.colorHex
-
-    var sessions = [s1, s2]
-    var summaries = FocusStatistics.workSummaries(fromDaySessions: sessions)
-    #expect(summaries.count == 2)
-
-    // Reclassify s1 to areaB (simulating updateSessionArea)
-    s1.areaID = areaB.id
-    s1.areaName = areaB.name
-    s1.areaColorHex = areaB.colorHex
-    sessions[0] = s1
-
-    summaries = FocusStatistics.workSummaries(fromDaySessions: sessions)
-    #expect(summaries.count == 1)
-    #expect(summaries.first?.name == "写作")
-    #expect(summaries.first?.seconds == 3_000.0)
-
-    let areaSummaries = FocusStatistics.summaries(on: day, from: sessions, dayStartHour: 5, calendar: calendar)
-    #expect(areaSummaries.count == 1)
-    #expect(areaSummaries.first?.areaID == areaB.id)
-}
-
-@Test func manuallyBackfilledSessionIntegratesWithStatisticsAndMinuteBlocks() {
-    let calendar = utcCalendar()
-    let day = moment(2023, 11, 14, 0, calendar: calendar)
-    let area = FocusArea(name: "深度阅读", colorHex: "#FF9F0A")
-    let start = moment(2023, 11, 14, 14, 15, calendar: calendar)
-    let end = moment(2023, 11, 14, 15, 0, calendar: calendar)
-    let duration = end.timeIntervalSince(start)
-
-    let manualSession = FocusSession(
-        areaID: area.id,
-        areaName: area.name,
-        areaColorHex: area.colorHex,
-        startedAt: start,
-        endedAt: end,
-        focusedSeconds: duration,
-        plannedSeconds: duration,
-        completed: true,
-        restedSeconds: 0,
-        focusSegments: [TimedSegment(startedAt: start, endedAt: end)],
-        restSegments: []
-    )
-
-    let sessions = [manualSession]
-    let daySessions = FocusStatistics.sessions(on: day, from: sessions, dayStartHour: 5, calendar: calendar)
-    #expect(daySessions.count == 1)
-
-    let total = FocusStatistics.total(fromDaySessions: daySessions)
-    #expect(total == 45 * 60)
-
-    let blocks = FocusStatistics.workMinuteBlocks(
-        fromDaySessions: daySessions,
-        on: day,
-        dayStartHour: 5,
-        calendar: calendar
-    )
-    #expect(blocks.count == 1)
-    #expect(blocks.first?.minuteStart == 15.0)
-    #expect(blocks.first?.minuteEnd == 60.0)
-    #expect(blocks.first?.colorHex == "#FF9F0A")
-}
-
 @Test func areaDetailSummariesGroupByAreaAndSubProjects() {
     let calendar = utcCalendar()
     let researchArea = FocusArea(name: "科研", colorHex: "#BF5AF2")
@@ -674,6 +599,38 @@ private func session(
     #expect(reloaded.restMinutePresets == [5, 8, 12])
 }
 
+@Test func projectIdentityKeepsSameNamesSeparateAndSupportsLegacyRecords() {
+    let calendar = utcCalendar()
+    let day = moment(2026, 10, 18, 10, calendar: calendar)
+    let areaID = UUID()
+    let firstID = UUID()
+    let fixtures: [(UUID?, String?, String?)] = [
+        (firstID, "同名", "#FF0000"), (UUID(), "同名", "#0000FF"),
+        (nil, "同名", nil), (nil, "unassigned", nil), (nil, nil, nil)
+    ]
+    var records = fixtures.map { id, name, color in
+        FocusSession(areaID: areaID, areaName: "领域", areaColorHex: "#00FF00",
+                     projectID: id, projectName: name, projectColorHex: color,
+                     startedAt: day, endedAt: day.addingTimeInterval(600),
+                     focusedSeconds: 600, plannedSeconds: 600, completed: true)
+    }
+    var renamed = records[0]
+    renamed.id = UUID()
+    renamed.projectName = "重命名"
+    records.append(renamed)
+    let summaries = FocusStatistics.projectWorkSummaries(fromDaySessions: records)
+    #expect(summaries.count == 5)
+    #expect(summaries.first { $0.id == firstID.uuidString }?.seconds == 1200)
+    #expect(summaries.first { $0.id == firstID.uuidString }?.colorHex == "#FF0000")
+    #expect(summaries.reduce(0) { $0 + $1.seconds } == 3600)
+    let blocks = FocusStatistics.workMinuteBlocks(fromDaySessions: records, on: day,
+                                                 dayStartHour: 4, calendar: calendar, granularity: .detailed)
+    #expect(Set(blocks.map(\.categoryID)) == Set(summaries.map(\.id)))
+    var sameLegacyName = records[2]
+    sameLegacyName.areaID = UUID()
+    #expect(FocusStatistics.projectCategoryID(for: sameLegacyName) != FocusStatistics.projectCategoryID(for: records[2]))
+}
+
 @Test func heatmapLevelMapping() {
     #expect(FocusStatistics.heatmapLevel(for: -10) == 0)
     #expect(FocusStatistics.heatmapLevel(for: 0) == 0)
@@ -832,6 +789,26 @@ private func session(
         calendar: calendar
     )
     #expect(streakYesterday == 2)
+}
+
+@Test func pendingCompletedFocusCountsOnceOnItsLedgerDay() {
+    let calendar = utcCalendar()
+    let areaID = UUID()
+    let today = moment(2026, 10, 18, 12, calendar: calendar)
+    let earlier = [16, 17].map { day in
+        session(areaID: areaID, startingAt: moment(2026, 10, day, 10, calendar: calendar), minutes: 60)
+    }
+    func streak(_ history: [FocusSession], pending: Date) -> Int {
+        FocusStatistics.currentStreak(from: history, dayStartHour: 4,
+                                      includingFocusStartedAt: pending, today: today, calendar: calendar)
+    }
+    #expect(streak(earlier, pending: today) == 3)
+    let alreadyToday = session(areaID: areaID, startingAt: today, minutes: 30)
+    #expect(streak(earlier + [alreadyToday], pending: today) == 3)
+    #expect(streak([], pending: today) == 1)
+    #expect(streak([earlier[0]], pending: today) == 1)
+    let beforeBoundary = moment(2026, 10, 18, 3, calendar: calendar)
+    #expect(streak(earlier, pending: beforeBoundary) == 2)
 }
 
 

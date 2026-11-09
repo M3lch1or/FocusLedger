@@ -72,8 +72,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         false
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
-        model?.flushPendingSaves()
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model?.flushPendingSaves() != false else {
+            WindowCoordinator.showMainWindow()
+            return .terminateCancel
+        }
+        return .terminateNow
     }
 
     nonisolated func userNotificationCenter(

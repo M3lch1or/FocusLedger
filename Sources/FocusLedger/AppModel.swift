@@ -51,6 +51,7 @@ final class AppModel: ObservableObject {
 
     private let store: any AppDataStoring
     private let systemEffectsEnabled: Bool
+    private var loadFailureMessage: String?
     private var statisticsCache: [AnyHashable: Any] = [:]
     private lazy var dataWriter = CoalescingAppDataWriter(store: store) { [weak self] error in
         Task { @MainActor [weak self] in
@@ -68,8 +69,11 @@ final class AppModel: ObservableObject {
         return value
     }
 
-    func flushPendingSaves() {
-        dataWriter.flush()
+    @discardableResult
+    func flushPendingSaves() -> Bool {
+        let saved = dataWriter.flush()
+        if !saved { errorMessage = "无法保存本地数据，修改仍保留在内存中。请检查磁盘空间与权限后重试退出。" }
+        return saved
     }
 
     init(store: any AppDataStoring = JSONAppDataStore(), systemEffectsEnabled: Bool = true) {
@@ -82,7 +86,8 @@ final class AppModel: ObservableObject {
             data = try store.load()
         } catch {
             data = AppData()
-            errorMessage = "无法读取本地数据：\(error.localizedDescription)"
+            loadFailureMessage = "无法读取本地数据：\(error.localizedDescription)。已暂停保存以保护原文件，请修复数据文件后重新打开应用。"
+            errorMessage = loadFailureMessage
         }
 
         statisticsDate = FocusStatistics.ledgerDay(of: Date(), dayStartHour: data.dayStartHour)
@@ -562,31 +567,6 @@ final class AppModel: ObservableObject {
         scheduleCurrentNotification()
     }
 
-    /// Backwards compatibility helper to update area and pick its first active project.
-    func updateActiveRunArea(to newArea: FocusArea) {
-        if let project = newArea.projects.first(where: { !$0.isArchived }) {
-            updateActiveRun(area: newArea, project: project)
-        } else {
-            guard var run = data.activeRun else { return }
-            run.areaID = newArea.id
-            run.areaName = newArea.name
-            run.areaColorHex = newArea.colorHex
-            run.projectID = nil
-            run.projectName = nil
-            data.activeRun = run
-            if let sessionID = run.focusSessionID,
-               let index = data.sessions.firstIndex(where: { $0.id == sessionID }) {
-                data.sessions[index].areaID = newArea.id
-                data.sessions[index].areaName = newArea.name
-                data.sessions[index].areaColorHex = newArea.colorHex
-                data.sessions[index].projectID = nil
-                data.sessions[index].projectName = nil
-            }
-            persist()
-            scheduleCurrentNotification()
-        }
-    }
-
     func startFocus() {
         guard data.activeRun == nil,
               let areaID = data.selectedAreaID,
@@ -852,24 +832,8 @@ final class AppModel: ObservableObject {
         )
     }
 
-    func dailySummaries(on day: Date) -> [AreaSummary] {
-        FocusStatistics.summaries(
-            on: day,
-            from: data.sessions,
-            dayStartHour: data.dayStartHour
-        )
-    }
-
     func dailyTotal(on day: Date) -> TimeInterval {
         FocusStatistics.total(
-            on: day,
-            from: data.sessions,
-            dayStartHour: data.dayStartHour
-        )
-    }
-
-    func hourlyTotals(on day: Date) -> [HourBucket] {
-        FocusStatistics.hourlyTotals(
             on: day,
             from: data.sessions,
             dayStartHour: data.dayStartHour
@@ -1044,6 +1008,10 @@ final class AppModel: ObservableObject {
     private func persist(coalescing: Bool = false, invalidatingStatistics: Bool = true) {
         if invalidatingStatistics { statisticsCache.removeAll(keepingCapacity: true) }
         synchronizeClock()
+        if let loadFailureMessage {
+            errorMessage = loadFailureMessage
+            return
+        }
         dataWriter.save(data, immediately: !coalescing)
     }
 

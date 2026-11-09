@@ -23,11 +23,12 @@ public struct JSONAppDataStore: AppDataStoring, Sendable {
     }
 
     public func load() throws -> AppData {
-        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+        do {
+            let data = try Data(contentsOf: fileURL)
+            return try JSONDecoder.focusLedger.decode(AppData.self, from: data)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return AppData()
         }
-        let data = try Data(contentsOf: fileURL)
-        return try JSONDecoder.focusLedger.decode(AppData.self, from: data)
     }
 
     public func save(_ value: AppData) throws {

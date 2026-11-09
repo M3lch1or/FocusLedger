@@ -104,7 +104,7 @@ struct AreasView: View {
     @AppStorage("areasChartGranularity") private var areasGranularity: ChartGranularity = .overview
 
     private struct ProjectStatItem: Identifiable {
-        var id: String { "\(projectID?.uuidString ?? "none")-\(name)" }
+        let id: String
         let projectID: UUID?
         let name: String
         let colorHex: String
@@ -114,7 +114,7 @@ struct AreasView: View {
     }
 
     private struct DetailedProjectStatItem: Identifiable {
-        var id: String { "\(areaID.uuidString)-\(projectID?.uuidString ?? "none")-\(projectName)" }
+        let id: String
         let areaID: UUID
         let projectID: UUID?
         let projectName: String
@@ -134,17 +134,10 @@ struct AreasView: View {
         let scoped = filterSessions(for: timeScope)
         let totalScopedSeconds = scoped.reduce(0) { $0 + $1.focusedSeconds }
 
-        let grouped = Dictionary(grouping: scoped) { session -> String in
-            let pName = session.projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let pName, !pName.isEmpty {
-                return "\(session.areaID.uuidString)-\(pName)"
-            } else {
-                return "\(session.areaID.uuidString)-unassigned"
-            }
-        }
+        let grouped = Dictionary(grouping: scoped, by: FocusStatistics.projectCategoryID(for:))
 
         var items: [DetailedProjectStatItem] = []
-        for (_, sessions) in grouped {
+        for (id, sessions) in grouped {
             guard let sample = sessions.first else { continue }
             let seconds = sessions.reduce(0) { $0 + $1.focusedSeconds }
             guard seconds > 0 else { continue }
@@ -153,6 +146,7 @@ struct AreasView: View {
             let color = FocusStatistics.resolveProjectColor(session: sample, areas: model.areas) ?? sample.areaColorHex
 
             items.append(DetailedProjectStatItem(
+                id: id,
                 areaID: sample.areaID,
                 projectID: sample.projectID,
                 projectName: (pName?.isEmpty == false) ? pName! : "未细分",
@@ -207,20 +201,7 @@ struct AreasView: View {
             let count = sessions.count
             let share = totalScopedSeconds > 0 ? (seconds / totalScopedSeconds) : 0.0
 
-            let groupedProjects = Dictionary(grouping: sessions) { $0.projectName ?? "未细分" }
-            let projectStats = groupedProjects.map { projName, pSessions in
-                let pSec = pSessions.reduce(0) { $0 + $1.focusedSeconds }
-                let pShare = seconds > 0 ? (pSec / seconds) : 0.0
-                let color = pSessions.first.flatMap { FocusStatistics.resolveProjectColor(session: $0, areas: model.areas) } ?? area.colorHex
-                return ProjectStatItem(
-                    projectID: pSessions.first?.projectID,
-                    name: projName,
-                    colorHex: color,
-                    seconds: pSec,
-                    count: pSessions.count,
-                    share: pShare
-                )
-            }.sorted { $0.seconds > $1.seconds }
+            let projectStats = projectStats(from: sessions, totalSeconds: seconds, fallbackColor: area.colorHex)
 
             items.append(AreaStatItem(
                 areaID: area.id,
@@ -242,20 +223,7 @@ struct AreasView: View {
             let count = sessions.count
             let share = totalScopedSeconds > 0 ? (seconds / totalScopedSeconds) : 0.0
 
-            let groupedProjects = Dictionary(grouping: sessions) { $0.projectName ?? "未细分" }
-            let projectStats = groupedProjects.map { projName, pSessions in
-                let pSec = pSessions.reduce(0) { $0 + $1.focusedSeconds }
-                let pShare = seconds > 0 ? (pSec / seconds) : 0.0
-                let color = pSessions.first.flatMap { FocusStatistics.resolveProjectColor(session: $0, areas: model.areas) } ?? sample.areaColorHex
-                return ProjectStatItem(
-                    projectID: pSessions.first?.projectID,
-                    name: projName,
-                    colorHex: color,
-                    seconds: pSec,
-                    count: pSessions.count,
-                    share: pShare
-                )
-            }.sorted { $0.seconds > $1.seconds }
+            let projectStats = projectStats(from: sessions, totalSeconds: seconds, fallbackColor: sample.areaColorHex)
 
             items.append(AreaStatItem(
                 areaID: areaID,
@@ -276,6 +244,19 @@ struct AreasView: View {
             }
             return $0.count > $1.count
         }
+    }
+
+    private func projectStats(from sessions: [FocusSession], totalSeconds: TimeInterval, fallbackColor: String) -> [ProjectStatItem] {
+        Dictionary(grouping: sessions, by: FocusStatistics.projectCategoryID(for:)).map { id, records in
+            let sample = records[0]
+            let seconds = records.reduce(0) { $0 + $1.focusedSeconds }
+            return ProjectStatItem(
+                id: id, projectID: sample.projectID, name: sample.projectName ?? "未细分",
+                colorHex: FocusStatistics.resolveProjectColor(session: sample, areas: model.areas) ?? fallbackColor,
+                seconds: seconds, count: records.count,
+                share: totalSeconds > 0 ? seconds / totalSeconds : 0
+            )
+        }.sorted { $0.seconds > $1.seconds }
     }
 
     private var otherHistoricalMonths: [YearMonth] {

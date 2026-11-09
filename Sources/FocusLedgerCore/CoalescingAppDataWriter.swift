@@ -36,21 +36,28 @@ public final class CoalescingAppDataWriter: @unchecked Sendable {
     }
 
     /// Used on application termination so the final snapshot reaches disk.
-    public func flush() {
+    @discardableResult
+    public func flush() -> Bool {
         queue.sync { drain() }
     }
 
-    private func drain() {
+    @discardableResult
+    private func drain() -> Bool {
         lock.lock()
         let snapshot = pending
         pending = nil
         isScheduled = false
         lock.unlock()
-        guard let snapshot else { return }
+        guard let snapshot else { return true }
         do {
             try store.save(snapshot)
+            return true
         } catch {
+            lock.lock()
+            if pending == nil { pending = snapshot }
+            lock.unlock()
             onError(error)
+            return false
         }
     }
 }

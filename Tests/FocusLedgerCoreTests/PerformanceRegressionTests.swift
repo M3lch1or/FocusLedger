@@ -101,19 +101,62 @@ private final class RecordingStore: AppDataStoring, @unchecked Sendable {
     #expect(store.snapshots.last?.focusMinutes == 45)
 }
 
+private enum SaveFailure: Error { case temporary }
+
 private final class BlockingStore: AppDataStoring, @unchecked Sendable {
     let started = DispatchSemaphore(value: 0)
     let resume = DispatchSemaphore(value: 0)
     private let recording = RecordingStore()
+    let failsFirstSave: Bool
+    init(failsFirstSave: Bool = false) { self.failsFirstSave = failsFirstSave }
     var snapshots: [AppData] { recording.snapshots }
     func load() throws -> AppData { AppData() }
     func save(_ data: AppData) throws {
         if data.focusMinutes == 1 {
             started.signal()
             _ = resume.wait(timeout: .now() + 5)
+            if failsFirstSave { throw SaveFailure.temporary }
         }
         try recording.save(data)
     }
+}
+
+private final class FailOnceStore: AppDataStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var failed = false
+    private let recording = RecordingStore()
+    var snapshots: [AppData] { recording.snapshots }
+    func load() throws -> AppData { AppData() }
+    func save(_ data: AppData) throws {
+        let shouldFail = lock.withLock {
+            if failed { return false }
+            failed = true
+            return true
+        }
+        if shouldFail { throw SaveFailure.temporary }
+        try recording.save(data)
+    }
+}
+
+@Test func failedSnapshotCanBeFlushedAgain() {
+    let store = FailOnceStore()
+    let writer = CoalescingAppDataWriter(store: store, delay: 60)
+    writer.save(AppData(focusMinutes: 99))
+    #expect(!writer.flush())
+    #expect(store.snapshots.isEmpty)
+    #expect(writer.flush())
+    #expect(store.snapshots.map(\.focusMinutes) == [99])
+}
+
+@Test func failedOlderSaveDoesNotReplaceNewerEdits() {
+    let store = BlockingStore(failsFirstSave: true)
+    let writer = CoalescingAppDataWriter(store: store, delay: 60)
+    writer.save(AppData(focusMinutes: 1), immediately: true)
+    #expect(store.started.wait(timeout: .now() + 5) == .success)
+    writer.save(AppData(focusMinutes: 99))
+    store.resume.signal()
+    #expect(writer.flush())
+    #expect(store.snapshots.map(\.focusMinutes) == [99])
 }
 
 @Test func editsDuringSlowSaveKeepTheLatestSnapshotInOrder() {

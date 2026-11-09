@@ -23,6 +23,7 @@ struct ManualSessionSheet: View {
         if calendar.isDateInToday(targetDate) {
             let roundedNow = calendar.date(bySetting: .second, value: 0, of: now) ?? now
             let defaultStart = roundedNow.addingTimeInterval(-45 * 60)
+            _sessionDate = State(initialValue: defaultStart)
             _startTime = State(initialValue: defaultStart)
             _endTime = State(initialValue: roundedNow)
         } else {
@@ -396,7 +397,7 @@ struct ManualSessionSheet: View {
         let now = Date()
         let duration = max(60, durationSeconds)
         withAnimation(.snappy(duration: 0.15)) {
-            sessionDate = now
+            sessionDate = now.addingTimeInterval(-duration)
             endTime = now
             startTime = now.addingTimeInterval(-duration)
         }

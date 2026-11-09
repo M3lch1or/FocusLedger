@@ -268,16 +268,25 @@ struct TimerPageView: View {
             .frame(maxWidth: .infinity)
 
             // Quick Achievement Stats Cards
+            let now = Date()
+            let today = FocusStatistics.ledgerDay(of: now, dayStartHour: model.dayStartHour)
+            let pendingStart = model.currentFocusedSeconds > 0 ? model.activeRun?.sessionStartedAt : nil
             let todaySessions = FocusStatistics.sessions(
-                on: FocusStatistics.ledgerDay(of: Date(), dayStartHour: model.dayStartHour),
+                on: today,
                 from: model.sessions,
                 dayStartHour: model.dayStartHour
             )
-            let todayFocusSeconds = FocusStatistics.total(fromDaySessions: todaySessions) + model.currentFocusedSeconds
-            let streak = max(1, FocusStatistics.currentStreak(
+            let pendingIsToday = pendingStart.map {
+                FocusStatistics.ledgerDay(of: $0, dayStartHour: model.dayStartHour) == today
+            } ?? false
+            let todayFocusSeconds = FocusStatistics.total(fromDaySessions: todaySessions)
+                + (pendingIsToday ? model.currentFocusedSeconds : 0)
+            let streak = FocusStatistics.currentStreak(
                 from: model.sessions,
-                dayStartHour: model.dayStartHour
-            ))
+                dayStartHour: model.dayStartHour,
+                includingFocusStartedAt: pendingStart,
+                today: now
+            )
 
             FlowLayout(spacing: 12, alignment: .center) {
                 celebrationStatPill(icon: "checkmark.circle.fill", title: "今日累计", value: DurationText.readable(todayFocusSeconds), color: .green)

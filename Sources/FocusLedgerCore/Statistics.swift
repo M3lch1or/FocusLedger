@@ -98,9 +98,9 @@ public enum FocusStatistics {
         dayStartHour: Int,
         calendar: Calendar = .current
     ) -> [FocusSession] {
-        guard let month = calendar.dateInterval(of: .month, for: day),
-              let start = calendar.date(byAdding: .hour, value: dayStartHour, to: month.start),
-              let end = calendar.date(byAdding: .hour, value: dayStartHour, to: month.end) else { return [] }
+        guard let month = calendar.dateInterval(of: .month, for: day) else { return [] }
+        let start = ledgerBoundary(on: month.start, dayStartHour: dayStartHour, calendar: calendar)
+        let end = ledgerBoundary(on: month.end, dayStartHour: dayStartHour, calendar: calendar)
         return sessions.filter { $0.startedAt >= start && $0.startedAt < end }
     }
 
@@ -113,12 +113,16 @@ public enum FocusStatistics {
         dayStartHour: Int,
         calendar: Calendar = .current
     ) -> Date {
-        let shifted = calendar.date(
-            byAdding: .hour,
-            value: -dayStartHour,
-            to: moment
-        ) ?? moment
-        return calendar.startOfDay(for: shifted)
+        let day = calendar.startOfDay(for: moment)
+        let boundary = ledgerBoundary(on: day, dayStartHour: dayStartHour, calendar: calendar)
+        return moment >= boundary ? day : (calendar.date(byAdding: .day, value: -1, to: day) ?? day)
+    }
+
+    private static func ledgerBoundary(on day: Date, dayStartHour: Int, calendar: Calendar) -> Date {
+        // Missing clock hours advance to the next valid time; repeated hours use their first occurrence.
+        calendar.date(bySettingHour: DayBoundary.clamp(dayStartHour), minute: 0, second: 0, of: day,
+                      matchingPolicy: .nextTime, repeatedTimePolicy: .first)
+            ?? calendar.startOfDay(for: day)
     }
 
     /// The absolute interval covered by a day label, as `[start, end)`.
@@ -132,13 +136,9 @@ public enum FocusStatistics {
         calendar: Calendar = .current
     ) -> DateInterval {
         let midnight = calendar.startOfDay(for: day)
-        let start = calendar.date(
-            byAdding: .hour,
-            value: dayStartHour,
-            to: midnight
-        ) ?? midnight
-        let end = calendar.date(byAdding: .day, value: 1, to: start)
-            ?? start.addingTimeInterval(86_400)
+        let start = ledgerBoundary(on: midnight, dayStartHour: dayStartHour, calendar: calendar)
+        let nextDay = calendar.date(byAdding: .day, value: 1, to: midnight) ?? midnight.addingTimeInterval(86_400)
+        let end = ledgerBoundary(on: nextDay, dayStartHour: dayStartHour, calendar: calendar)
         return DateInterval(start: start, end: end)
     }
 
@@ -263,38 +263,35 @@ public enum FocusStatistics {
         return categories
     }
 
+    /// Stable identity for charts; older records without an ID fall back to their area and name.
+    public static func projectCategoryID(for session: FocusSession) -> String {
+        if let id = session.projectID { return id.uuidString }
+        let name = session.projectName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "\(session.areaID.uuidString)-unassigned" : "\(session.areaID.uuidString)-name-\(name)"
+    }
+
     /// Sub-projects keep their configured colors; unassigned sessions group under their area.
     public static func projectWorkSummaries(
         fromDaySessions daily: [FocusSession],
         areas: [FocusArea] = []
     ) -> [WorkCategorySummary] {
         var categories: [WorkCategorySummary] = []
-        let grouped = Dictionary(grouping: daily) { session -> String in
-            let pName = session.projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let pName, !pName.isEmpty {
-                return "\(session.areaID.uuidString)-\(pName)"
-            } else {
-                return "\(session.areaID.uuidString)-unassigned"
-            }
-        }
+        let grouped = Dictionary(grouping: daily, by: projectCategoryID(for:))
 
-        for (_, sessions) in grouped {
+        for (id, sessions) in grouped {
             guard let sample = sessions.first else { continue }
             let total = sessions.reduce(0) { $0 + $1.focusedSeconds }
             guard total > 0 else { continue }
             let pName = sample.projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
             let displayName: String
             let colorHex: String
-            let id: String
 
             if let pName, !pName.isEmpty {
                 displayName = pName
                 colorHex = resolveProjectColor(session: sample, areas: areas) ?? sample.areaColorHex
-                id = sample.projectID?.uuidString ?? "\(sample.areaID.uuidString)-\(pName)"
             } else {
                 displayName = "\(sample.areaName) (未细分)"
                 colorHex = sample.areaColorHex
-                id = "\(sample.areaID.uuidString)-unassigned"
             }
 
             categories.append(WorkCategorySummary(
@@ -339,12 +336,11 @@ public enum FocusStatistics {
             let colorHex: String
 
             if granularity == .detailed {
+                categoryID = projectCategoryID(for: session)
                 let pName = session.projectName?.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let pName, !pName.isEmpty {
-                    categoryID = session.projectID?.uuidString ?? "\(session.areaID.uuidString)-\(pName)"
                     colorHex = resolveProjectColor(session: session, areas: areas) ?? session.areaColorHex
                 } else {
-                    categoryID = "\(session.areaID.uuidString)-unassigned"
                     colorHex = session.areaColorHex
                 }
             } else {
@@ -473,16 +469,19 @@ public enum FocusStatistics {
         }
 
         var seenHours = Set<Int>()
-        return (0..<24).compactMap { index in
-            guard let start = calendar.date(byAdding: .hour, value: index, to: window.start) else {
-                return nil
-            }
+        var buckets: [HourBucket] = []
+        var start = window.start
+        while start < window.end {
             let hour = calendar.component(.hour, from: start)
             // On a fall-back day the same clock hour walks by twice; keep one
             // bucket per hour so ids stay unique.
-            guard seenHours.insert(hour).inserted else { return nil }
-            return HourBucket(startsAt: start, clockHour: hour, focusedSeconds: totals[hour] ?? 0)
+            if seenHours.insert(hour).inserted {
+                buckets.append(HourBucket(startsAt: start, clockHour: hour, focusedSeconds: totals[hour] ?? 0))
+            }
+            guard let next = calendar.dateInterval(of: .hour, for: start)?.end, next > start else { break }
+            start = next
         }
+        return buckets
     }
 
     private struct SummaryKey: Hashable {
@@ -587,12 +586,8 @@ public enum FocusStatistics {
         let weekStart = calendar.date(byAdding: .day, value: -daysSinceMonday, to: selected) ?? selected
         let weekLast = calendar.date(byAdding: .day, value: 6, to: weekStart) ?? selected
         let cutoff = min(day, weekLast)
-        // Reject unrelated history before doing per-session calendar work.
-        // Shift each midnight separately: adding a day to an already-shifted
-        // boundary can produce a different instant across a DST transition.
-        let start = calendar.date(byAdding: .hour, value: dayStartHour, to: weekStart) ?? weekStart
-        let nextDay = calendar.date(byAdding: .day, value: 1, to: cutoff) ?? cutoff.addingTimeInterval(86_400)
-        let end = calendar.date(byAdding: .hour, value: dayStartHour, to: nextDay) ?? nextDay
+        let start = ledgerBoundary(on: weekStart, dayStartHour: dayStartHour, calendar: calendar)
+        let end = interval(ofLedgerDay: cutoff, dayStartHour: dayStartHour, calendar: calendar).end
         var dailyWork: [Date: TimeInterval] = [:]
         for session in sessions where session.startedAt >= start && session.startedAt < end {
             let ledger = ledgerDay(of: session.startedAt, dayStartHour: dayStartHour, calendar: calendar)
@@ -907,35 +902,26 @@ public enum FocusStatistics {
     public static func currentStreak(
         from sessions: [FocusSession],
         dayStartHour: Int,
+        includingFocusStartedAt pendingStart: Date? = nil,
         today: Date = Date(),
         calendar: Calendar = Calendar.current
     ) -> Int {
         let todayLedgerDay = ledgerDay(of: today, dayStartHour: dayStartHour, calendar: calendar)
-        var dailyFocusMap: [Date: TimeInterval] = [:]
+        var activeDays: Set<Date> = []
         for session in sessions where session.focusedSeconds > 0 {
             let day = ledgerDay(of: session.startedAt, dayStartHour: dayStartHour, calendar: calendar)
-            dailyFocusMap[day, default: 0] += session.focusedSeconds
+            activeDays.insert(day)
         }
-
-        let todayHasFocus = (dailyFocusMap[todayLedgerDay] ?? 0) > 0
+        if let pendingStart {
+            activeDays.insert(ledgerDay(of: pendingStart, dayStartHour: dayStartHour, calendar: calendar))
+        }
         let yesterday = calendar.date(byAdding: .day, value: -1, to: todayLedgerDay) ?? todayLedgerDay
-        let yesterdayHasFocus = (dailyFocusMap[yesterday] ?? 0) > 0
-
+        var cursor = activeDays.contains(todayLedgerDay) ? todayLedgerDay : yesterday
         var currentStreak = 0
-        if todayHasFocus {
-            var cursor = todayLedgerDay
-            while (dailyFocusMap[cursor] ?? 0) > 0 {
-                currentStreak += 1
-                guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
-                cursor = prev
-            }
-        } else if yesterdayHasFocus {
-            var cursor = yesterday
-            while (dailyFocusMap[cursor] ?? 0) > 0 {
-                currentStreak += 1
-                guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
-                cursor = prev
-            }
+        while activeDays.contains(cursor) {
+            currentStreak += 1
+            guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = prev
         }
         return currentStreak
     }
