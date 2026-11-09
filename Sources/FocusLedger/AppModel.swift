@@ -58,8 +58,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Keys include the requested range and calendar. Data edits invalidate all
-    /// derived values; navigation, hovering and toast updates reuse them.
+    /// Keys include the requested range and calendar. History, area and boundary
+    /// edits invalidate derived values; navigation and timer configuration reuse them.
     func cachedStatistics<Key: Hashable, Value>(for key: Key, compute: () -> Value) -> Value {
         if let cached = statisticsCache[AnyHashable(key)] as? Value { return cached }
         let value = compute()
@@ -89,15 +89,8 @@ final class AppModel: ObservableObject {
         normalizeSelection()
         if synchronizeAreaColors() { persist() }
         recoverExpiredTimerIfNeeded()
-        clock.isLive = { [weak self] in
-            guard let phase = self?.phase else { return false }
-            switch phase {
-            case .focusing, .resting: return true
-            default: return false
-            }
-        }
         clock.onTick = { [weak self] in self?.recoverExpiredTimerIfNeeded() }
-        clock.start()
+        synchronizeClock()
         applyTheme()
     }
 
@@ -117,12 +110,12 @@ final class AppModel: ObservableObject {
         } else {
             data.colorGroups.append(clean)
         }
-        persist()
+        persist(invalidatingStatistics: false)
     }
 
     func deleteColorGroup(_ group: ColorGroupCard) {
         data.colorGroups.removeAll { $0.id == group.id }
-        persist()
+        persist(invalidatingStatistics: false)
     }
 
     func suggestedProjectColor(areaColorHex: String, existingColors: [String]) -> String {
@@ -143,7 +136,7 @@ final class AppModel: ObservableObject {
             guard newValue != data.selectedAreaID else { return }
             data.selectedAreaID = newValue
             normalizeSelection()
-            persist()
+            persist(invalidatingStatistics: false)
         }
     }
 
@@ -152,7 +145,7 @@ final class AppModel: ObservableObject {
         set {
             guard newValue != data.selectedProjectID else { return }
             data.selectedProjectID = newValue
-            persist()
+            persist(invalidatingStatistics: false)
         }
     }
 
@@ -162,7 +155,7 @@ final class AppModel: ObservableObject {
             let minutes = min(240, max(1, newValue))
             guard minutes != data.focusMinutes else { return }
             data.focusMinutes = minutes
-            persist()
+            persist(invalidatingStatistics: false)
         }
     }
 
@@ -172,7 +165,7 @@ final class AppModel: ObservableObject {
             let minutes = min(120, max(1, newValue))
             guard minutes != data.restMinutes else { return }
             data.restMinutes = minutes
-            persist()
+            persist(invalidatingStatistics: false)
         }
     }
 
@@ -181,7 +174,7 @@ final class AppModel: ObservableObject {
         set {
             let sanitized = Array(Set(newValue.filter { $0 >= 1 && $0 <= 240 })).sorted()
             data.focusMinutePresets = sanitized.isEmpty ? [25, 45, 50, 60, 90] : sanitized
-            persist()
+            persist(invalidatingStatistics: false)
         }
     }
 
@@ -190,7 +183,7 @@ final class AppModel: ObservableObject {
         set {
             let sanitized = Array(Set(newValue.filter { $0 >= 1 && $0 <= 120 })).sorted()
             data.restMinutePresets = sanitized.isEmpty ? [5, 10, 15, 20] : sanitized
-            persist()
+            persist(invalidatingStatistics: false)
         }
     }
 
@@ -198,7 +191,7 @@ final class AppModel: ObservableObject {
         get { data.extraFocusMinutePresets.sorted() }
         set {
             data.extraFocusMinutePresets = Array(Set(newValue.filter { (1...240).contains($0) })).sorted()
-            persist()
+            persist(invalidatingStatistics: false)
         }
     }
 
@@ -431,14 +424,17 @@ final class AppModel: ObservableObject {
 
     func updateProjectColor(inAreaID areaID: UUID, projectID: UUID, colorHex: String) {
         guard let areaIndex = data.areas.firstIndex(where: { $0.id == areaID }),
-              let projIndex = data.areas[areaIndex].projects.firstIndex(where: { $0.id == projectID }) else { return }
+              let projIndex = data.areas[areaIndex].projects.firstIndex(where: { $0.id == projectID }),
+              data.areas[areaIndex].projects[projIndex].colorHex != colorHex else { return }
         data.areas[areaIndex].projects[projIndex].colorHex = colorHex
         if data.activeRun?.projectID == projectID {
             data.activeRun?.projectColorHex = colorHex
         }
-        for sIndex in data.sessions.indices where data.sessions[sIndex].projectID == projectID {
-            data.sessions[sIndex].projectColorHex = colorHex
+        var sessions = data.sessions
+        for index in sessions.indices where sessions[index].projectID == projectID {
+            sessions[index].projectColorHex = colorHex
         }
+        data.sessions = sessions
         persist()
     }
 
@@ -446,11 +442,14 @@ final class AppModel: ObservableObject {
         let cleanName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty,
               let areaIndex = data.areas.firstIndex(where: { $0.id == areaID }),
-              let projIndex = data.areas[areaIndex].projects.firstIndex(where: { $0.id == projectID }) else { return }
+              let projIndex = data.areas[areaIndex].projects.firstIndex(where: { $0.id == projectID }),
+              data.areas[areaIndex].projects[projIndex].name != cleanName else { return }
         data.areas[areaIndex].projects[projIndex].name = cleanName
-        for sIndex in data.sessions.indices where data.sessions[sIndex].projectID == projectID {
-            data.sessions[sIndex].projectName = cleanName
+        var sessions = data.sessions
+        for index in sessions.indices where sessions[index].projectID == projectID {
+            sessions[index].projectName = cleanName
         }
+        data.sessions = sessions
         if data.activeRun?.projectID == projectID {
             data.activeRun?.projectName = cleanName
         }
@@ -613,7 +612,7 @@ final class AppModel: ObservableObject {
             restSeconds: TimeInterval(data.restMinutes * 60),
             focusSegments: []
         )
-        persist()
+        persist(invalidatingStatistics: false)
         if systemEffectsEnabled { NotificationService.requestAuthorization() }
         scheduleCurrentNotification()
         showToast(
@@ -642,7 +641,7 @@ final class AppModel: ObservableObject {
         }
         data.activeRun = run
         cancelTimerNotification()
-        persist()
+        persist(invalidatingStatistics: false)
     }
 
     func resume() {
@@ -661,7 +660,7 @@ final class AppModel: ObservableObject {
         run.targetEndAt = moment.addingTimeInterval(run.pausedRemainingSeconds)
         run.pausedRemainingSeconds = 0
         data.activeRun = run
-        persist()
+        persist(invalidatingStatistics: false)
         scheduleCurrentNotification()
     }
 
@@ -678,7 +677,7 @@ final class AppModel: ObservableObject {
         run.segmentStartedAt = start
         run.targetEndAt = start.addingTimeInterval(TimeInterval(minutes * 60))
         data.activeRun = run
-        persist()
+        persist(invalidatingStatistics: false)
         scheduleCurrentNotification()
         if systemEffectsEnabled { WindowCoordinator.hideMainWindow() }
     }
@@ -711,7 +710,7 @@ final class AppModel: ObservableObject {
         run.pausedRemainingSeconds = 0
         clock.refreshNow()
         data.activeRun = run
-        persist()
+        persist(invalidatingStatistics: false)
         scheduleCurrentNotification()
         if systemEffectsEnabled { WindowCoordinator.hideMainWindow() }
     }
@@ -744,7 +743,7 @@ final class AppModel: ObservableObject {
         guard data.activeRun?.phase == .awaitingRestDecision else { return }
         data.activeRun = nil
         cancelTimerNotification()
-        persist()
+        persist(invalidatingStatistics: false)
     }
 
     func stopFocusWithoutRest() {
@@ -786,7 +785,7 @@ final class AppModel: ObservableObject {
                 finalRun.pausedRemainingSeconds = 0
                 data.activeRun = finalRun
                 cancelTimerNotification()
-                persist()
+                persist(invalidatingStatistics: false)
                 showTimerPage()
                 showToast(
                     icon: "checkmark.seal.fill",
@@ -890,7 +889,7 @@ final class AppModel: ObservableObject {
             appendSegment(&run.focusSegments, from: run.segmentStartedAt, until: run.targetEndAt, deadline: run.targetEndAt)
             run.phase = .awaitingFocusDecision
             data.activeRun = run
-            persist()
+            persist(invalidatingStatistics: false)
             showTimerPage()
             triggerCelebration()
             showToast(
@@ -1037,8 +1036,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func persist(coalescing: Bool = false) {
-        statisticsCache.removeAll(keepingCapacity: true)
+    private func synchronizeClock() {
+        clock.setRunning(phase == .focusing || phase == .resting)
+    }
+
+    /// Only skip invalidation when history, areas and the day boundary are unchanged.
+    private func persist(coalescing: Bool = false, invalidatingStatistics: Bool = true) {
+        if invalidatingStatistics { statisticsCache.removeAll(keepingCapacity: true) }
+        synchronizeClock()
         dataWriter.save(data, immediately: !coalescing)
     }
 

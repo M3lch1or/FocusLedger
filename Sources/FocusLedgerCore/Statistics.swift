@@ -587,8 +587,14 @@ public enum FocusStatistics {
         let weekStart = calendar.date(byAdding: .day, value: -daysSinceMonday, to: selected) ?? selected
         let weekLast = calendar.date(byAdding: .day, value: 6, to: weekStart) ?? selected
         let cutoff = min(day, weekLast)
+        // Reject unrelated history before doing per-session calendar work.
+        // Shift each midnight separately: adding a day to an already-shifted
+        // boundary can produce a different instant across a DST transition.
+        let start = calendar.date(byAdding: .hour, value: dayStartHour, to: weekStart) ?? weekStart
+        let nextDay = calendar.date(byAdding: .day, value: 1, to: cutoff) ?? cutoff.addingTimeInterval(86_400)
+        let end = calendar.date(byAdding: .hour, value: dayStartHour, to: nextDay) ?? nextDay
         var dailyWork: [Date: TimeInterval] = [:]
-        for session in sessions {
+        for session in sessions where session.startedAt >= start && session.startedAt < end {
             let ledger = ledgerDay(of: session.startedAt, dayStartHour: dayStartHour, calendar: calendar)
             guard ledger >= weekStart, ledger <= cutoff else { continue }
             dailyWork[ledger, default: 0] += session.focusedSeconds + (session.restedSeconds ?? 0)

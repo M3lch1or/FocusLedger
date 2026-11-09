@@ -10,19 +10,29 @@ import Foundation
 final class Clock: ObservableObject {
     @Published private(set) var now = Date()
 
-    /// Whether the current moment is worth publishing; consulted on each fire.
-    var isLive: @MainActor () -> Bool = { false }
     /// Runs after each published tick; timer-expiry recovery lives here.
     var onTick: @MainActor () -> Void = {}
 
     private var timer: Timer?
 
-    func start() {
+    var isRunning: Bool { timer != nil }
+
+    /// Idle, paused and decision phases need no periodic wakeups.
+    func setRunning(_ running: Bool) {
+        guard running else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
         guard timer == nil else { return }
         // Countdown displays resolve to whole seconds, so one tick per second
         // suffices; expiry recovery may therefore trail the deadline by up to
         // a second (the scheduled notification still fires on time).
-        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] timer in
+            guard self != nil else {
+                timer.invalidate()
+                return
+            }
             Task { @MainActor [weak self] in self?.tick() }
         }
         timer.tolerance = 0.2
@@ -37,7 +47,7 @@ final class Clock: ObservableObject {
     }
 
     private func tick() {
-        guard isLive() else { return }
+        guard isRunning else { return }
         now = Date()
         onTick()
     }
