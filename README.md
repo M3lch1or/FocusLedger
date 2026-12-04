@@ -1,92 +1,129 @@
-# FocusLedger（专注账本）
+<div align="center">
 
-一个完全本地、原生的 macOS 专注计时与每日统计应用。
+<img src="Assets/FocusLedger-AppIcon-v2.png" width="112" height="112" alt="FocusLedger App Icon" />
 
-## 当前功能
+# FocusLedger
 
-- 自定义专注领域，不预置分类
-- 自定义专注和休息时长
-- 原生单色菜单栏状态图标与倒计时
-- 暂停、继续和提前中断；提前中断仍记录实际专注时间
-- 统计工作时间（实际专注＋实际休息），并分别展示两部分时长；旧记录的休息时间标为未记录
-- 专注结束后可休息、追加专注或结束本轮；追加时长预设支持添加、删除和升序保存
-- 休息结束后可调整领域和时长，再开始下一轮
-- 专注前及专注完成后均可调整休息时长；休息到时或提前结束后可继续休息，累计时间归入同一轮记录
-- 系统通知、结束时自动唤起主窗口
-- 自然年热力图按每天的工作时间（专注时间＋已记录的休息时间）分级，并统计年度工作时间
-- 按日期查看工作时间、专注时间及休息时间；占比图按领域颜色展示专注、以绿色展示休息，时间段图按每小时 0–60 分钟的位置绘制色块
-- 左侧栏「设置」可调整每日统计起算时间，默认每天 04:00 起算，凌晨跨夜的专注仍计入前一天
-- 退出并重新打开后恢复尚未完成的计时状态
-- 数据仅保存在本机
-- 原创 macOS 应用图标
-- 自定义色组卡：一个主色配多个辅色，领域与子项目可从色卡选色，也支持自由取色和 HEX 输入
+**A native, local-first macOS focus timer and daily work-ledger app.**
 
-## 统计与设置
+[![Release](https://img.shields.io/github/v/release/M3lch1or/FocusLedger?style=flat-square)](https://github.com/M3lch1or/FocusLedger/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/M3lch1or/FocusLedger/ci.yml?style=flat-square&label=CI)](https://github.com/M3lch1or/FocusLedger/actions/workflows/ci.yml)
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-000000?style=flat-square&logo=apple)
+![Swift 6](https://img.shields.io/badge/Swift-6-F05138?style=flat-square&logo=swift&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
 
-左侧栏提供「计时」「统计」「领域」「设置」四个页面。
+**English** · [简体中文](README.zh-CN.md)
 
-- **每日统计起算时间**：在「设置」中选择 00:00–23:00 的整点，默认 04:00。修改后自动保存，历史统计按新分界重新计算；已有数据中保存的起算时间会保留。例如起算时间为 04:00 时，10 月 20 日的统计区间为当天 04:00 至次日 04:00，记录按开始时间归属统计日。
-- **夏令时边界**：起算时间按当地钟表时间计算。当天不存在的整点顺延到下一个有效时刻；重复出现的整点取第一次。日、周、月统计与热力图使用同一规则。
-- **日期选择**：「全年热力图」标题下方显示统计区间、日期选择器和「回到今天」按钮；查看当天时，区间后显示「今日」标签。点击热力图日期也可切换所查看的统计日，周、月指标随所选日期更新。
-- **日工作细则**：「大类总览」按领域展示占比，不再附带子项目标签；「子项细分」只显示子项目名，不加领域前缀。时长统一使用中文，饼图中心只保留总时长。无记录时沿用图表区域的布局尺寸，显示空状态和补录入口。
+</div>
 
-「统计」与「领域」页面使用一致的顶部间距、小标题字号和字重；「全年热力图」「现有领域」「投入时间预览」等小标题均配有左侧图标。
+---
 
-## 专注完成与追加专注
+FocusLedger (`专注账本`) is a lightweight, offline-only macOS application built with SwiftUI. It combines a flexible focus & break timer with a custom daily boundary ledger, yearly work-time heatmap, and color-harmonized area/project tracking—with all data kept strictly on your Mac.
 
-完成页的追加时长默认提供 5 分钟，可通过「＋预设」添加 1–240 分钟的选项，通过「编辑」或右键删除，新增选项按升序排列。点击时长选项只切换选择，添加预设会选中新时长；点击「继续专注」才会启动追加计时。删除当前选项后自动选择第一个剩余时长，全部删除时禁用启动按钮。预设单独保存，不影响开始新一轮时的专注时长选项。
+> **Localization Note:** The current application interface is in **Simplified Chinese (`zh-CN`)**. Contributions adding multi-language localization are warmly welcome.
 
-原定目标完成后，追加专注可以随时结束。结束追加计时会返回完成页，显示「＋额外完成 X 分钟」，之后仍可继续追加、开始休息或结束本轮。例如完成 50 分钟后追加 5 分钟，2 分钟后结束，将保留达标状态，总专注时间计为 52 分钟，并标注额外完成 2 分钟；不会记为提前中断，也不会增加一轮记录。原定目标尚未完成时的提前中断保持原有记录规则。
+## Features
 
-完成页按「今日累计」「连续打卡」「本次投入」排列统计卡片，有追加时间时在右侧显示「额外完成」卡片。「开始休息」和「继续专注」左右并排，休息为主按钮，各自的时长与快捷预设位于对应按钮下方，预设在各自列内居中换行。「放彩带」位于完成标题旁。计时页的主内容、完成提示和彩带均以右侧内容区域为居中基准。
+### Focus & Break Timer
+- **Custom Areas & Subprojects**: Organize your work with custom focus areas and nested subprojects—no rigid built-in categories forced on you.
+- **Menu Bar Countdown**: Monochrome native menu bar icon with live countdown and quick pause, resume, or stop controls.
+- **Graceful Early Stop**: Pausing, resuming, or stopping early still records your actual elapsed focus time.
+- **Post-Focus Extensions**: When a focus goal finishes, choose to start a break, extend focus with customizable `+Preset` options (`1–240` min, sorted ascending), or finish the round. Ending extra focus early preserves goal completion and records `+X min` extra time in the same round.
+- **Cumulative Rest Sessions**: Adjust break durations before or after focusing (`1–120` min presets), and continue resting after a break ends—multiple rest intervals accumulate into the same session record without inflating focus round counts.
+- **Notifications & State Recovery**: System banner notifications, automatic window presentation on completion, celebratory confetti, and automatic timer recovery across app relaunches.
 
-## 休息时长与续休息
+### Statistics & Daily Ledger
+- **Work Time Tracking**: Tracks total work time (`actual focus + recorded rest`) alongside separate focus and rest totals.
+- **Natural-Year Heatmap**: Color-graded yearly activity heatmap with total annual work time and interactive date selection.
+- **Configurable Day-Start Boundary**: Set the daily rollover hour between `00:00` and `23:00` (defaults to `04:00`) in **Settings**, so late-night sessions still count toward the previous day. DST transitions follow local wall-clock rules consistently across daily, weekly, monthly, and yearly views.
+- **Daily Breakdown & Timeline**:
+  - Area overview and project detail charts (`大类总览` / `子项细分`) with green-highlighted rest segments.
+  - Hourly timeline plotting exact `0–60` minute blocks per hour.
+  - Manual session backfill via `⌘N` or the empty-state prompt.
 
-开始专注前可设置休息时长；专注完成页提供「本次休息时长」，可再次选择快捷预设，或通过「＋预设」添加 1–120 分钟的时长。「开始休息」始终使用此时选定的时长，快捷预设支持添加、删除和恢复默认。
+### Color Group Cards & Custom Picker
+- **Palette Cards**: Create and edit color cards with 1 primary color and `1–12` supporting colors, starting from 4 built-in palettes (Warm Sun, Ocean Blue, Forest, Wisteria).
+- **Harmony Generation**: Automatically generate `Analogous`, `Warm`, or `Cool` supporting colors powered by [Material Color Utilities](https://github.com/material-foundation/material-color-utilities), then fine-tune individually.
+- **Flexible Color Picker**: Pick colors from matching area cards, use the full color panel, screen eyedropper, or 3/6-digit HEX input via [ColorSelector](https://github.com/jaywcjlove/ColorSelector). Modifying or deleting cards never mutates existing areas or historical records.
 
-休息到时或点击「提前结束休息」后，休息框右上方显示「本轮已休息」累计时长，可通过预设调整「继续休息时长」并再次开始，也可直接开始下一轮专注或稍后再开始。此页的休息与专注时长仅保留快捷预设和「＋预设」入口，「继续休息」按钮不重复显示分钟数，位于休息配置框外，使用浅绿色（`#CCE8D2`）背景与深色文字，与「开始下一轮专注」按钮等宽等高，两个按钮均以紧凑宽度居中显示。多次休息累计到同一条专注记录，不增加专注轮次；暂停及两次休息之间的等待不计入休息时长，时间段图保留各段实际休息区间。退出重开后仍可恢复续休息及已累计的休息时间。
+### Local-First Data Safety
+- **Zero Network & Zero Telemetry**: All data is stored locally in `~/Library/Application Support/FocusLedger/focus-data.json`.
+- **Corruption & Write Guard**: If reading existing data fails, saving pauses automatically to protect the original file; if a write fails on quit, quitting is canceled with a prompt so unsaved progress is not lost.
 
-## 色组卡与自由取色
+---
 
-在「设置 → 色组卡」中新建或编辑色卡，填写名称、一个主色及 1–12 个辅色。每个颜色都可通过大面积取色面板、屏幕取色或 HEX 输入设置；支持 3 位和 6 位 HEX 色值。也可选择「邻近色」「暖色调」「冷色调」，点击「生成辅色」后逐个微调。生成操作只替换当前草稿，点击「保存色卡」才会保存。
+## Installation
 
-点击领域或子项目的颜色按钮即可打开色卡选择面板。领域主色与色卡主色匹配时，子项目优先显示这张色卡；新增子项目默认推荐其中尚未使用的辅色。仍可选择其他色卡中的颜色，或通过「自由取色」设置任意颜色。应用内提供暖阳、海蓝、森林、紫藤四组可编辑的初始色卡。
+### Option 1: Download Prebuilt App (Recommended)
 
-色卡保存在本机数据文件中。修改或删除色卡不会自动改变已使用的领域、子项目及历史记录颜色。旧版数据加载后会补充初始色卡，已有配色保持原样。
+1. Download the latest `.dmg` (or `.zip`) from the [Releases](https://github.com/M3lch1or/FocusLedger/releases) page.
+2. Open the `.dmg` and drag **FocusLedger.app** into **Applications** (or unzip and move it to `/Applications`).
+3. **First-launch Gatekeeper note**: Because this open-source release is currently ad-hoc signed without a paid Apple Developer ID certificate, macOS may show an *"unidentified developer"* or *"damaged"* warning on first launch. To open it:
+   - Run in Terminal:
+     ```sh
+     xattr -cr /Applications/FocusLedger.app
+     ```
+   - Or open **System Settings → Privacy & Security** and click **Open Anyway**.
 
-取色组件采用 [ColorSelector](https://github.com/jaywcjlove/ColorSelector)（MIT），辅色生成采用 [Material Color Utilities](https://github.com/material-foundation/material-color-utilities)（Apache-2.0）。为支持命令行离线构建，所需源码随仓库存放于 `Vendor`；版本、来源及构建适配详见各目录 README。应用包内附带 `ThirdPartyNotices.txt`。
+### Option 2: Build from Source
 
-## 系统要求
+**Requirements:**
+- macOS 14 Sonoma or later
+- Swift 6.0+ (Swift 6.1+ or full Xcode recommended)
 
-- macOS 14 Sonoma 或更高版本
-- 构建源码需要 Swift 6.1 或更新版本，推荐安装完整 Xcode
-
-## 运行
-
-在 Xcode 中打开 `Package.swift`，选择 `FocusLedger` scheme 后运行；或者在终端执行：
-
+Run directly with Swift Package Manager:
 ```sh
+git clone https://github.com/M3lch1or/FocusLedger.git
+cd FocusLedger
 swift run FocusLedger
 ```
 
-## 构建 `.app`
-
+Or build the `.app` bundle:
 ```sh
 chmod +x scripts/build-app.sh
 ./scripts/build-app.sh
 open .build/FocusLedger.app
 ```
 
-脚本会生成经过本机临时签名的 `.build/FocusLedger.app`。如果以后公开发布，需要添加正式的 Developer ID 签名和公证流程。
-
-## 本地数据
-
-数据文件位于：
-
-```text
-~/Library/Application Support/FocusLedger/focus-data.json
+To run the test suite:
+```sh
+swift test
 ```
 
-删除领域不会删除已有的历史专注记录。
+---
 
-本地数据读取失败时，应用会暂停保存以保护原文件，需要修复文件后重新打开应用。写入失败时会保留待保存内容；退出前若仍无法写入，会取消退出并提示检查磁盘空间与权限。
+## Project Structure
+
+```text
+FocusLedger/
+├── Assets/                  # App icon source assets
+├── Packaging/               # Info.plist, .icns icon, ThirdPartyNotices.txt
+├── Sources/
+│   ├── FocusLedger/         # SwiftUI views, AppModel, status bar, notifications
+│   └── FocusLedgerCore/     # Domain models, statistics engine, color groups, storage
+├── Tests/
+│   ├── FocusLedgerCoreTests/
+│   └── FocusLedgerTests/
+├── Vendor/                  # Offline vendored ColorSelector & MaterialColorUtilities
+├── scripts/
+│   ├── build-app.sh         # Builds FocusLedger.app
+│   └── package-release.sh   # Builds universal .app, .dmg, .zip, and SHA256SUMS.txt
+└── Package.swift
+```
+
+---
+
+## Third-Party Notices
+
+Vendored dependencies are included under `Vendor/` to support offline command-line builds. Full license texts are bundled inside the app at `Contents/Resources/ThirdPartyNotices.txt` and in [Packaging/ThirdPartyNotices.txt](Packaging/ThirdPartyNotices.txt):
+- [ColorSelector](https://github.com/jaywcjlove/ColorSelector) (`2.3.1`) — MIT License
+- [Material Color Utilities](https://github.com/material-foundation/material-color-utilities) (Hct, Utils, Temperature subset) — Apache-2.0 License
+
+## Contributing & Security
+
+- Contributions are welcome! Please read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
+- See [CHANGELOG.md](CHANGELOG.md) for release history and [SECURITY.md](SECURITY.md) for privacy and vulnerability reporting details.
+
+## License
+
+FocusLedger is open-source software licensed under the [MIT License](LICENSE).
