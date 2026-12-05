@@ -44,9 +44,10 @@ FocusLedger（专注账本）是一款使用 SwiftUI 构建的轻量级原生 ma
 - **智能辅色生成**：基于 [Material Color Utilities](https://github.com/material-foundation/material-color-utilities) 一键生成「邻近色」「暖色调」「冷色调」辅色并支持逐个微调。
 - **多方式取色**：集成 [ColorSelector](https://github.com/jaywcjlove/ColorSelector)，支持色卡选色、大面积取色面板、屏幕吸管以及 3/6 位 HEX 输入；修改或删除色卡不会影响已使用的领域及历史记录配色。
 
-### 本地数据安全
-- **纯本机存储**：数据文件位于 `~/Library/Application Support/FocusLedger/focus-data.json`。
-- **异常读写保护**：删除领域不会删除历史专注记录；数据读取失败时自动暂停保存以保护原文件；写入失败时保留待保存状态，退出前若仍无法写入会取消退出并提示检查磁盘空间与权限。
+### 本地数据安全与可选 WebDAV 同步
+- **纯本机优先、零遥测**：所有数据默认仅保存在 `~/Library/Application Support/FocusLedger/focus-data.json`，无需登录任何官方云账号。
+- **可选 WebDAV 双向同步**：可在「设置 → WebDAV 同步」启用自定义 WebDAV（支持 HTTPS 云盘如坚果云/Nextcloud，以及内网/Tailscale HTTP NAS），安全合并同步专注记录、领域与子项目、色组卡、计时预设、每日起算时间、外观主题及图表粒度偏好；正在运行的倒计时状态与 WebDAV 密码保留在本地（`webdav-config.json` 以 `0600` 权限保存）。
+- **异常读写保护**：删除领域不会删除历史专注记录；数据读取失败时自动暂停保存与同步以保护原文件；写入失败时保留待保存状态，退出前若仍无法写入会取消退出并提示检查磁盘空间与权限。
 
 ---
 

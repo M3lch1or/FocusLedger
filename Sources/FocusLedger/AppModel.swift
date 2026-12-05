@@ -38,20 +38,26 @@ final class AppModel: ObservableObject {
     @Published var confettiTrigger: Int = 0
     @Published var currentToast: ToastMessage? = nil
 
-    private static let themeStorageKey = "focusledger.appearance.theme"
+    private let settingsStore: any AppSettingsStoring
     @Published var theme: AppTheme {
         didSet {
-            UserDefaults.standard.set(theme.rawValue, forKey: Self.themeStorageKey)
+            settingsStore.saveThemeRawValue(theme.rawValue)
             applyTheme()
+            if !isApplyingRemoteSync {
+                webDAVSync.notifyLocalDataDidChange()
+            }
         }
     }
 
     /// Owns the per-second countdown time; only countdown displays observe it.
     let clock = Clock()
+    let webDAVSync: WebDAVSyncService
 
     private let store: any AppDataStoring
     private let systemEffectsEnabled: Bool
     private var loadFailureMessage: String?
+    private var isApplyingRemoteSync = false
+    nonisolated(unsafe) private var foregroundObserver: (any NSObjectProtocol)?
     private var statisticsCache: [AnyHashable: Any] = [:]
     private lazy var dataWriter = CoalescingAppDataWriter(store: store) { [weak self] error in
         Task { @MainActor [weak self] in
@@ -76,11 +82,50 @@ final class AppModel: ObservableObject {
         return saved
     }
 
-    init(store: any AppDataStoring = JSONAppDataStore(), systemEffectsEnabled: Bool = true) {
+    init(
+        store: any AppDataStoring = JSONAppDataStore(),
+        systemEffectsEnabled: Bool = true,
+        webDAVConfigStore: (any WebDAVConfigStoring)? = nil,
+        syncStateStore: (any SyncStateStoring)? = nil,
+        webDAVClient: WebDAVClient = WebDAVClient(),
+        settingsStore: (any AppSettingsStoring)? = nil,
+        autoSyncDebounceNanoseconds: UInt64 = 2_000_000_000
+    ) {
         self.store = store
         self.systemEffectsEnabled = systemEffectsEnabled
-        let savedThemeRaw = UserDefaults.standard.string(forKey: Self.themeStorageKey)
-        self.theme = savedThemeRaw.flatMap(AppTheme.init(rawValue:)) ?? .system
+
+        let resolvedConfigStore: any WebDAVConfigStoring
+        let resolvedSyncStateStore: any SyncStateStoring
+        let resolvedSettingsStore: any AppSettingsStoring
+
+        if let jsonStore = store as? JSONAppDataStore {
+            if jsonStore.fileURL == JSONAppDataStore().fileURL {
+                resolvedConfigStore = webDAVConfigStore ?? JSONWebDAVConfigStore()
+                resolvedSyncStateStore = syncStateStore ?? JSONSyncStateStore()
+                resolvedSettingsStore = settingsStore ?? UserDefaultsAppSettingsStore()
+            } else {
+                let folder = jsonStore.fileURL.deletingLastPathComponent()
+                resolvedConfigStore = webDAVConfigStore
+                    ?? JSONWebDAVConfigStore(fileURL: folder.appendingPathComponent("webdav-config.json"))
+                resolvedSyncStateStore = syncStateStore
+                    ?? JSONSyncStateStore(fileURL: folder.appendingPathComponent("webdav-sync-state.json"))
+                resolvedSettingsStore = settingsStore ?? InMemoryAppSettingsStore()
+            }
+        } else {
+            resolvedConfigStore = webDAVConfigStore ?? InMemoryWebDAVConfigStore()
+            resolvedSyncStateStore = syncStateStore ?? InMemorySyncStateStore()
+            resolvedSettingsStore = settingsStore ?? InMemoryAppSettingsStore()
+        }
+
+        self.settingsStore = resolvedSettingsStore
+        self.webDAVSync = WebDAVSyncService(
+            configStore: resolvedConfigStore,
+            stateStore: resolvedSyncStateStore,
+            client: webDAVClient,
+            autoSyncDebounceNanoseconds: autoSyncDebounceNanoseconds
+        )
+        let savedThemeRaw = resolvedSettingsStore.loadThemeRawValue()
+        self.theme = AppTheme(rawValue: savedThemeRaw) ?? .system
 
         do {
             data = try store.load()
@@ -97,6 +142,38 @@ final class AppModel: ObservableObject {
         clock.onTick = { [weak self] in self?.recoverExpiredTimerIfNeeded() }
         synchronizeClock()
         applyTheme()
+
+        webDAVSync.bind(
+            snapshotProvider: { [weak self] in
+                self?.currentSyncContext() ?? SyncSnapshotContext(
+                    appData: AppData(),
+                    uiSettings: SyncUISettings(),
+                    canSync: false
+                )
+            },
+            applyMergedPayload: { [weak self] payload in
+                self?.applySyncedPayload(payload)
+            }
+        )
+
+        if systemEffectsEnabled {
+            webDAVSync.syncIfNeededOnForeground()
+            foregroundObserver = NotificationCenter.default.addObserver(
+                forName: NSApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.webDAVSync.syncIfNeededOnForeground()
+                }
+            }
+        }
+    }
+
+    deinit {
+        if let foregroundObserver {
+            NotificationCenter.default.removeObserver(foregroundObserver)
+        }
     }
 
     func applyTheme() {
@@ -1004,6 +1081,52 @@ final class AppModel: ObservableObject {
         clock.setRunning(phase == .focusing || phase == .resting)
     }
 
+    func notifyAppearanceOrChartSettingChanged() {
+        guard !isApplyingRemoteSync else { return }
+        webDAVSync.notifyLocalDataDidChange()
+    }
+
+    private func currentSyncContext() -> SyncSnapshotContext {
+        let ui = SyncUISettings(
+            themeRawValue: theme.rawValue,
+            areasChartGranularity: settingsStore.loadAreasChartGranularity(),
+            statisticsChartGranularity: settingsStore.loadStatisticsChartGranularity()
+        )
+        return SyncSnapshotContext(
+            appData: data,
+            uiSettings: ui,
+            canSync: loadFailureMessage == nil
+        )
+    }
+
+    private func applySyncedPayload(_ payload: SyncDataPayload) {
+        isApplyingRemoteSync = true
+        defer { isApplyingRemoteSync = false }
+
+        let (nextData, nextUI) = payload.applying(to: data)
+        let prevDayStartHour = data.dayStartHour
+        let wasShowingToday = Calendar.current.isDate(
+            statisticsDate,
+            inSameDayAs: FocusStatistics.ledgerDay(of: Date(), dayStartHour: prevDayStartHour)
+        )
+
+        data = nextData
+        normalizeSelection()
+        if wasShowingToday && data.dayStartHour != prevDayStartHour {
+            statisticsDate = FocusStatistics.ledgerDay(of: Date(), dayStartHour: data.dayStartHour)
+        }
+
+        if let nextTheme = AppTheme(rawValue: nextUI.themeRawValue), nextTheme != theme {
+            theme = nextTheme
+        } else {
+            settingsStore.saveThemeRawValue(nextUI.themeRawValue)
+        }
+        settingsStore.saveAreasChartGranularity(nextUI.areasChartGranularity)
+        settingsStore.saveStatisticsChartGranularity(nextUI.statisticsChartGranularity)
+
+        persist(invalidatingStatistics: true)
+    }
+
     /// Only skip invalidation when history, areas and the day boundary are unchanged.
     private func persist(coalescing: Bool = false, invalidatingStatistics: Bool = true) {
         if invalidatingStatistics { statisticsCache.removeAll(keepingCapacity: true) }
@@ -1013,6 +1136,9 @@ final class AppModel: ObservableObject {
             return
         }
         dataWriter.save(data, immediately: !coalescing)
+        if !isApplyingRemoteSync {
+            webDAVSync.notifyLocalDataDidChange()
+        }
     }
 
     // MARK: - Micro-Interactions & Delights

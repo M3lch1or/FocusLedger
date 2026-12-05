@@ -22,6 +22,8 @@ struct SettingsPageView: View {
                 Text("统计")
             }
 
+            WebDAVSettingsSection(syncService: model.webDAVSync)
+
             Section {
                 if model.colorGroups.isEmpty {
                     Text("创建一组主色和辅色，供领域和子项目选色。")

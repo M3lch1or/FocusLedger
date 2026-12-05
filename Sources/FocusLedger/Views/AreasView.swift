@@ -476,6 +476,9 @@ struct AreasView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(width: 150)
+                .onChange(of: areasGranularity) { _, _ in
+                    model.notifyAppearanceOrChartSettingChanged()
+                }
 
                 // 时间选择控制器（严格靠右，固定内容尺寸防止拉伸重叠）
                 scopeControlView

@@ -46,9 +46,10 @@ FocusLedger (`专注账本`) is a lightweight, offline-only macOS application bu
 - **Harmony Generation**: Automatically generate `Analogous`, `Warm`, or `Cool` supporting colors powered by [Material Color Utilities](https://github.com/material-foundation/material-color-utilities), then fine-tune individually.
 - **Flexible Color Picker**: Pick colors from matching area cards, use the full color panel, screen eyedropper, or 3/6-digit HEX input via [ColorSelector](https://github.com/jaywcjlove/ColorSelector). Modifying or deleting cards never mutates existing areas or historical records.
 
-### Local-First Data Safety
-- **Zero Network & Zero Telemetry**: All data is stored locally in `~/Library/Application Support/FocusLedger/focus-data.json`.
-- **Corruption & Write Guard**: If reading existing data fails, saving pauses automatically to protect the original file; if a write fails on quit, quitting is canceled with a prompt so unsaved progress is not lost.
+### Local-First Data Safety & Optional WebDAV Sync
+- **Zero Telemetry & Offline-First**: All records stay locally in `~/Library/Application Support/FocusLedger/focus-data.json` by default—no forced cloud account or telemetry.
+- **Optional WebDAV Sync**: In **Settings → WebDAV 同步**, optionally enable bidirectional merge sync with any HTTPS or local/Tailscale HTTP WebDAV server (such as Jianguoyun, Nextcloud, or Synology NAS). Syncs focus sessions, areas, subprojects, color group cards, timer presets, daily boundary, appearance theme, and chart granularity while keeping active timer state and WebDAV credentials local (`webdav-config.json` saved with `0600` permissions).
+- **Corruption & Write Guard**: If reading existing data fails, saving and syncing pause automatically to protect original files; if a write fails on quit, quitting is canceled with a prompt so unsaved progress is not lost.
 
 ---
 

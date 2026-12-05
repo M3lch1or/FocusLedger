@@ -270,6 +270,9 @@ struct StatisticsView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(width: 150)
+                .onChange(of: chartGranularity) { _, _ in
+                    model.notifyAppearanceOrChartSettingChanged()
+                }
 
             }
 
