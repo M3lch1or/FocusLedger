@@ -136,8 +136,6 @@ struct WebDAVSettingsSection: View {
             .padding(.vertical, 4)
         } header: {
             Label("WebDAV 同步", systemImage: "externaldrive.connected.to.line.below")
-        } footer: {
-            Text("支持 HTTPS 与内网/组网 HTTP WebDAV（如坚果云、Nextcloud、群晖 NAS）。将双向合并同步专注记录、领域与子项目、色组卡、计时预设、统计起算时间、外观主题及图表粒度；不同步正在进行的倒计时状态与 WebDAV 密码。配置文件以仅当前用户可读（0600）保存在本地应用支持目录。")
         }
         .onAppear {
             if !hasLoadedDraft {
