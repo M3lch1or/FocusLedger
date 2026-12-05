@@ -58,17 +58,19 @@ FocusLedger (`专注账本`) is a lightweight, offline-only macOS application bu
 
 ```sh
 brew tap M3lch1or/tap
-brew install --cask --no-quarantine M3lch1or/tap/focusledger
+brew install --cask M3lch1or/tap/focusledger
 ```
 
-> If Homebrew 7+ asks you to trust the third-party tap first, run `brew trust m3lch1or/tap` and then retry `brew install`.
+> **Notes:**
+> - If Homebrew 7+ asks you to trust the third-party tap first, run `brew trust m3lch1or/tap` and then retry `brew install`.
+> - Because the app is ad-hoc signed without Apple Developer ID notarization, run `xattr -cr /Applications/FocusLedger.app` (or click **Open Anyway** in **System Settings → Privacy & Security**) if macOS blocks the first launch. (Homebrew 7+ removed the `--no-quarantine` flag.)
 
 Upgrade to future releases:
 ```sh
-brew update && brew upgrade --cask --no-quarantine focusledger
+brew update && brew upgrade --cask focusledger
 ```
 
-> **Note:** `--no-quarantine` is required because this open-source build is currently ad-hoc signed without an Apple Developer ID notarization certificate. If you already configure `HOMEBREW_CASK_OPTS="--no-quarantine"` in your shell profile, you can omit the flag. Upgrading only replaces `/Applications/FocusLedger.app` and preserves all local data in `~/Library/Application Support/FocusLedger/`.
+> Upgrading only replaces `/Applications/FocusLedger.app` and preserves all local data in `~/Library/Application Support/FocusLedger/`. If macOS prompts again after upgrading an ad-hoc signed build, re-run `xattr -cr /Applications/FocusLedger.app`.
 
 ### Option 2: Download Prebuilt App
 

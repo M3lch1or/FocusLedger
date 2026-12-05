@@ -56,17 +56,19 @@ FocusLedger（专注账本）是一款使用 SwiftUI 构建的轻量级原生 ma
 
 ```sh
 brew tap M3lch1or/tap
-brew install --cask --no-quarantine M3lch1or/tap/focusledger
+brew install --cask M3lch1or/tap/focusledger
 ```
 
-> 若 Homebrew 7+ 提示需要先信任第三方 Tap，执行一次 `brew trust m3lch1or/tap` 后再继续安装即可。
+> **说明**：
+> - 若 Homebrew 7+ 提示需要先信任第三方 Tap，执行一次 `brew trust m3lch1or/tap` 后再继续安装即可。
+> - 由于当前开源发布包采用本机临时签名（尚未经过 Apple Developer ID 公证，且 Homebrew 7+ 已移除 `--no-quarantine` 参数），安装后首次打开若被 macOS 拦截，执行 `xattr -cr /Applications/FocusLedger.app`（或在「系统设置 → 隐私与安全性」点击 **仍要打开**）即可。
 
 后续接收版本更新：
 ```sh
-brew update && brew upgrade --cask --no-quarantine focusledger
+brew update && brew upgrade --cask focusledger
 ```
 
-> **说明**：由于当前开源发布包采用本机临时签名（尚未经过 Apple Developer ID 公证），安装与升级时需附加 `--no-quarantine` 参数。若已在 shell 配置中设置 `HOMEBREW_CASK_OPTS="--no-quarantine"`，可省略该参数。升级仅替换 `/Applications/FocusLedger.app`，不会影响 `~/Library/Application Support/FocusLedger/` 下的本地专注记录。
+> 升级仅替换 `/Applications/FocusLedger.app`，不会影响 `~/Library/Application Support/FocusLedger/` 下的本地专注记录。若升级后首次启动再次出现拦截提示，重新执行一次 `xattr -cr /Applications/FocusLedger.app` 即可。
 
 ### 方式二：下载预编译版本
 
