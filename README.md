@@ -52,12 +52,28 @@ FocusLedger (`专注账本`) is a lightweight, offline-only macOS application bu
 
 ---
 
-## Installation
+## Installation & Updates
 
-### Option 1: Download Prebuilt App (Recommended)
+### Option 1: Install via Homebrew Tap (Recommended)
+
+```sh
+brew tap M3lch1or/tap
+brew install --cask --no-quarantine M3lch1or/tap/focusledger
+```
+
+> If Homebrew 7+ asks you to trust the third-party tap first, run `brew trust m3lch1or/tap` and then retry `brew install`.
+
+Upgrade to future releases:
+```sh
+brew update && brew upgrade --cask --no-quarantine focusledger
+```
+
+> **Note:** `--no-quarantine` is required because this open-source build is currently ad-hoc signed without an Apple Developer ID notarization certificate. If you already configure `HOMEBREW_CASK_OPTS="--no-quarantine"` in your shell profile, you can omit the flag. Upgrading only replaces `/Applications/FocusLedger.app` and preserves all local data in `~/Library/Application Support/FocusLedger/`.
+
+### Option 2: Download Prebuilt App
 
 1. Download the latest `.dmg` (or `.zip`) from the [Releases](https://github.com/M3lch1or/FocusLedger/releases) page.
-2. Open the `.dmg` and drag **FocusLedger.app** into **Applications** (or unzip and move it to `/Applications`).
+2. Quit FocusLedger if it is already running, then open the `.dmg` and drag **FocusLedger.app** into **Applications** (replacing the old version when updating; your local records are preserved).
 3. **First-launch Gatekeeper note**: Because this open-source release is currently ad-hoc signed without a paid Apple Developer ID certificate, macOS may show an *"unidentified developer"* or *"damaged"* warning on first launch. To open it:
    - Run in Terminal:
      ```sh
@@ -65,7 +81,7 @@ FocusLedger (`专注账本`) is a lightweight, offline-only macOS application bu
      ```
    - Or open **System Settings → Privacy & Security** and click **Open Anyway**.
 
-### Option 2: Build from Source
+### Option 3: Build from Source
 
 **Requirements:**
 - macOS 14 Sonoma or later

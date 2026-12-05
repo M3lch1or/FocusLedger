@@ -50,12 +50,28 @@ FocusLedger（专注账本）是一款使用 SwiftUI 构建的轻量级原生 ma
 
 ---
 
-## 安装与使用
+## 安装与更新
 
-### 方式一：下载预编译版本（推荐）
+### 方式一：通过 Homebrew Tap 安装（推荐）
+
+```sh
+brew tap M3lch1or/tap
+brew install --cask --no-quarantine M3lch1or/tap/focusledger
+```
+
+> 若 Homebrew 7+ 提示需要先信任第三方 Tap，执行一次 `brew trust m3lch1or/tap` 后再继续安装即可。
+
+后续接收版本更新：
+```sh
+brew update && brew upgrade --cask --no-quarantine focusledger
+```
+
+> **说明**：由于当前开源发布包采用本机临时签名（尚未经过 Apple Developer ID 公证），安装与升级时需附加 `--no-quarantine` 参数。若已在 shell 配置中设置 `HOMEBREW_CASK_OPTS="--no-quarantine"`，可省略该参数。升级仅替换 `/Applications/FocusLedger.app`，不会影响 `~/Library/Application Support/FocusLedger/` 下的本地专注记录。
+
+### 方式二：下载预编译版本
 
 1. 前往 [Releases](https://github.com/M3lch1or/FocusLedger/releases) 页面下载最新版本的 `.dmg`（或 `.zip`）。
-2. 打开 `.dmg` 并把 **FocusLedger.app** 拖入 **应用程序（Applications）** 文件夹。
+2. 如旧版本正在运行请先退出，随后打开 `.dmg` 并把 **FocusLedger.app** 拖入 **应用程序（Applications）** 文件夹（更新时选择替换即可，本地专注记录会完整保留）。
 3. **首次启动提示说明**：由于当前开源发布包采用本机临时签名（尚未经过 Apple Developer ID 公证），首次从网络下载打开时 macOS 可能会提示“无法验证开发者”或“已损坏”。可通过以下任一方式允许运行：
    - 在终端执行：
      ```sh
@@ -63,7 +79,7 @@ FocusLedger（专注账本）是一款使用 SwiftUI 构建的轻量级原生 ma
      ```
    - 或打开「系统设置 → 隐私与安全性」，点击底部的 **仍要打开**。
 
-### 方式二：从源码构建
+### 方式三：从源码构建
 
 **环境要求：**
 - macOS 14 Sonoma 或更高版本
