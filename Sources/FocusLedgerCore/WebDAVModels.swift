@@ -337,19 +337,22 @@ public struct SyncLocalState: Codable, Equatable, Sendable {
     public var lastKnownPayload: SyncDataPayload?
     public var lastSyncedAt: Date?
     public var lastRemoteETag: String?
+    public var lastRemoteRevision: String?
 
     public init(
         deviceID: UUID = UUID(),
         metadata: SyncMetadata = SyncMetadata(),
         lastKnownPayload: SyncDataPayload? = nil,
         lastSyncedAt: Date? = nil,
-        lastRemoteETag: String? = nil
+        lastRemoteETag: String? = nil,
+        lastRemoteRevision: String? = nil
     ) {
         self.deviceID = deviceID
         self.metadata = metadata
         self.lastKnownPayload = lastKnownPayload
         self.lastSyncedAt = lastSyncedAt
         self.lastRemoteETag = lastRemoteETag
+        self.lastRemoteRevision = lastRemoteRevision
     }
 }
 
@@ -401,4 +404,33 @@ public enum SyncJSONCoding {
         decoder.dateDecodingStrategy = .secondsSince1970
         return decoder
     }
+
+    /// Encodes a `SyncEnvelope` into a compact zlib+base64 JSON wrapper to minimize WebDAV bandwidth.
+    public static func encodeWireEnvelope(_ envelope: SyncEnvelope) throws -> Data {
+        let rawJSON = try encoder.encode(envelope)
+        let compressed = try (rawJSON as NSData).compressed(using: .zlib) as Data
+        let wrapper = CompressedEnvelopeWrapper(
+            schemaVersion: envelope.schemaVersion,
+            encoding: "zlib-base64",
+            data: compressed.base64EncodedString()
+        )
+        return try encoder.encode(wrapper)
+    }
+
+    /// Decodes either the compact compressed wrapper or a legacy plain `SyncEnvelope` JSON.
+    public static func decodeWireEnvelope(from data: Data) throws -> SyncEnvelope {
+        if let wrapper = try? decoder.decode(CompressedEnvelopeWrapper.self, from: data),
+           wrapper.encoding == "zlib-base64",
+           let compressedData = Data(base64Encoded: wrapper.data) {
+            let decompressed = try (compressedData as NSData).decompressed(using: .zlib) as Data
+            return try decoder.decode(SyncEnvelope.self, from: decompressed)
+        }
+        return try decoder.decode(SyncEnvelope.self, from: data)
+    }
+}
+
+private struct CompressedEnvelopeWrapper: Codable {
+    let schemaVersion: Int
+    let encoding: String
+    let data: String
 }

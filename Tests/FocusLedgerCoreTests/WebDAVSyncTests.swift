@@ -22,10 +22,12 @@ final class MockWebDAVTransport: WebDAVHTTPTransport, @unchecked Sendable {
     var propfindFallbackStatus: Int?
     var rejectConditionalHeaders = false
     var injectPreconditionFailureOnce = false
+    var omitPutETagHeader = false
+    var injectTrafficRateExhaustedOnGET = false
     var simulatedRemoteHook: (@Sendable (inout [String: (data: Data, eTag: String)], inout Int) -> Void)?
 
     func seedSnapshot(_ envelope: SyncEnvelope, path: String = "/dav/FocusLedger/sync-snapshot.json") throws {
-        let data = try SyncJSONCoding.encoder.encode(envelope)
+        let data = try SyncJSONCoding.encodeWireEnvelope(envelope)
         lock.withLock {
             collections.insert("/dav/FocusLedger/")
             eTagCounter += 1
@@ -36,7 +38,7 @@ final class MockWebDAVTransport: WebDAVHTTPTransport, @unchecked Sendable {
     func currentSnapshot(path: String = "/dav/FocusLedger/sync-snapshot.json") throws -> SyncEnvelope? {
         let data = lock.withLock { files[path]?.data }
         guard let data else { return nil }
-        return try SyncJSONCoding.decoder.decode(SyncEnvelope.self, from: data)
+        return try SyncJSONCoding.decodeWireEnvelope(from: data)
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -57,6 +59,21 @@ final class MockWebDAVTransport: WebDAVHTTPTransport, @unchecked Sendable {
                 if let propfindFallbackStatus {
                     return (Data(), makeResponse(url: url, status: propfindFallbackStatus))
                 }
+                if let entry = files[url.path] {
+                    let xml = """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <d:multistatus xmlns:d="DAV:">
+                      <d:response>
+                        <d:propstat>
+                          <d:prop>
+                            <d:getetag>\(entry.eTag.trimmingCharacters(in: CharacterSet(charactersIn: "\"")))</d:getetag>
+                          </d:prop>
+                        </d:propstat>
+                      </d:response>
+                    </d:multistatus>
+                    """
+                    return (Data(xml.utf8), makeResponse(url: url, status: 207))
+                }
                 if collections.contains(collectionPath) {
                     return (Data(), makeResponse(url: url, status: 207))
                 }
@@ -70,6 +87,16 @@ final class MockWebDAVTransport: WebDAVHTTPTransport, @unchecked Sendable {
                 return (Data(), makeResponse(url: url, status: 201))
 
             case "GET":
+                if injectTrafficRateExhaustedOnGET {
+                    let xml = """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <d:error xmlns:d="DAV:" xmlns:s="http://ns.jianguoyun.com">
+                      <s:exception>TrafficRateExhausted</s:exception>
+                      <s:message>The downstream traffic rate is exhausted.</s:message>
+                    </d:error>
+                    """
+                    return (Data(xml.utf8), makeResponse(url: url, status: 403))
+                }
                 guard let entry = files[url.path] else {
                     return (Data(), makeResponse(url: url, status: 404))
                 }
@@ -104,7 +131,8 @@ final class MockWebDAVTransport: WebDAVHTTPTransport, @unchecked Sendable {
                 eTagCounter += 1
                 let newETag = "\"etag-\(eTagCounter)\""
                 files[url.path] = (request.httpBody ?? Data(), newETag)
-                return (Data(), makeResponse(url: url, status: 201, headers: ["ETag": newETag]))
+                let responseHeaders = omitPutETagHeader ? [:] : ["ETag": newETag]
+                return (Data(), makeResponse(url: url, status: 201, headers: responseHeaders))
 
             default:
                 return (Data(), makeResponse(url: url, status: 405))
@@ -388,4 +416,43 @@ final class MockWebDAVTransport: WebDAVHTTPTransport, @unchecked Sendable {
     transport.propfindFallbackStatus = 405
     try await client.testConnection(config: config)
     #expect(transport.requests.last?.method == "OPTIONS")
+
+    // 403 TrafficRateExhausted maps to rateLimited instead of unauthorized
+    transport.propfindFallbackStatus = nil
+    transport.injectTrafficRateExhaustedOnGET = true
+    do {
+        _ = try await client.fetchSnapshot(config: config)
+        Issue.record("Expected rateLimited error")
+    } catch let error as WebDAVError {
+        if case .rateLimited(let detail) = error {
+            #expect(detail?.contains("TrafficRateExhausted") == true)
+        } else {
+            Issue.record("Expected .rateLimited, got \(error)")
+        }
+    }
+}
+
+@Test func wireEnvelopeCompressesAndSupportsLegacyPlainJSON() throws {
+    let area = FocusArea(name: "Test", colorHex: "#0A84FF")
+    let now = Date(timeIntervalSince1970: 1_796_000_000)
+    let sessions = (0..<200).map { i in
+        FocusSession(
+            areaID: area.id, areaName: area.name, areaColorHex: area.colorHex,
+            startedAt: now.addingTimeInterval(Double(i) * 3600),
+            endedAt: now.addingTimeInterval(Double(i) * 3600 + 1500),
+            focusedSeconds: 1500, plannedSeconds: 1500, completed: true
+        )
+    }
+    let envelope = SyncEnvelope(
+        updatedAt: now,
+        updatedByDeviceID: UUID(),
+        payload: SyncDataPayload(areas: [area], sessions: sessions),
+        metadata: SyncMetadata()
+    )
+
+    let plainData = try SyncJSONCoding.encoder.encode(envelope)
+    let wireData = try SyncJSONCoding.encodeWireEnvelope(envelope)
+    #expect(wireData.count < plainData.count / 2)
+    #expect(try SyncJSONCoding.decodeWireEnvelope(from: wireData) == envelope)
+    #expect(try SyncJSONCoding.decodeWireEnvelope(from: plainData) == envelope)
 }

@@ -8,7 +8,9 @@ private final class InMemoryWebDAVServerTransport: WebDAVHTTPTransport, @uncheck
     private let lock = NSLock()
     private var collections: Set<String> = ["/dav/"]
     private var files: [String: (data: Data, eTag: String)] = [:]
+    private(set) var getCount = 0
     private var counter = 0
+    var omitPutETagHeader = false
     var failNextUploadWith412AndUpdateRemote: (@Sendable () -> SyncEnvelope)?
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -20,11 +22,27 @@ private final class InMemoryWebDAVServerTransport: WebDAVHTTPTransport, @uncheck
         return lock.withLock {
             switch method {
             case "PROPFIND":
+                if let entry = files[url.path] {
+                    let xml = """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <d:multistatus xmlns:d="DAV:">
+                      <d:response>
+                        <d:propstat>
+                          <d:prop>
+                            <d:getetag>\(entry.eTag.trimmingCharacters(in: CharacterSet(charactersIn: "\"")))</d:getetag>
+                          </d:prop>
+                        </d:propstat>
+                      </d:response>
+                    </d:multistatus>
+                    """
+                    return (Data(xml.utf8), makeResponse(url, status: 207))
+                }
                 return (Data(), makeResponse(url, status: collections.contains(dirPath) ? 207 : 404))
             case "MKCOL":
                 collections.insert(dirPath)
                 return (Data(), makeResponse(url, status: 201))
             case "GET":
+                getCount += 1
                 guard let entry = files[url.path] else {
                     return (Data(), makeResponse(url, status: 404))
                 }
@@ -39,7 +57,7 @@ private final class InMemoryWebDAVServerTransport: WebDAVHTTPTransport, @uncheck
                 if let hook = failNextUploadWith412AndUpdateRemote {
                     failNextUploadWith412AndUpdateRemote = nil
                     let updated = hook()
-                    let encoded = try! SyncJSONCoding.encoder.encode(updated)
+                    let encoded = try! SyncJSONCoding.encodeWireEnvelope(updated)
                     counter += 1
                     files[url.path] = (encoded, "\"etag-\(counter)\"")
                     return (Data(), makeResponse(url, status: 412))
@@ -55,7 +73,8 @@ private final class InMemoryWebDAVServerTransport: WebDAVHTTPTransport, @uncheck
                 counter += 1
                 let newETag = "\"etag-\(counter)\""
                 files[url.path] = (request.httpBody ?? Data(), newETag)
-                return (Data(), makeResponse(url, status: 201, headers: ["ETag": newETag]))
+                let respHeaders = omitPutETagHeader ? [:] : ["ETag": newETag]
+                return (Data(), makeResponse(url, status: 201, headers: respHeaders))
             default:
                 return (Data(), makeResponse(url, status: 405))
             }
@@ -239,4 +258,34 @@ private func makeEnabledWebDAVConfig() -> WebDAVConfiguration {
     } else {
         Issue.record("Expected failed sync status when local store failed to load")
     }
+}
+
+@Test @MainActor func jianguoyunStyleSyncSkipsGETWhenRemoteRevisionUnchanged() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+
+    let server = InMemoryWebDAVServerTransport()
+    server.omitPutETagHeader = true
+
+    let model = AppModel(
+        store: JSONAppDataStore(fileURL: folder.appendingPathComponent("data.json")),
+        systemEffectsEnabled: false,
+        webDAVClient: WebDAVClient(transport: server),
+        settingsStore: InMemoryAppSettingsStore()
+    )
+    #expect(model.webDAVSync.saveConfiguration(makeEnabledWebDAVConfig()))
+
+    model.addArea(name: "Reading", colorHex: "#0A84FF")
+    model.flushPendingSaves()
+    #expect(await model.webDAVSync.syncNow(trigger: .manual))
+    #expect(server.getCount == 0)
+
+    // Subsequent syncs without remote changes skip GET (0 downstream snapshot bytes)
+    model.dayStartHour = 5
+    model.flushPendingSaves()
+    #expect(await model.webDAVSync.syncNow(trigger: .manual))
+    #expect(server.getCount == 0)
+
+    #expect(await model.webDAVSync.syncNow(trigger: .manual))
+    #expect(server.getCount == 0)
 }

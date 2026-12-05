@@ -353,15 +353,64 @@ final class WebDAVSyncService: ObservableObject {
                 )
                 try? stateStore.save(localState)
 
-                let remote = try await client.fetchSnapshot(config: config)
-                let mergeResult = SyncMergeEngine.merge(
-                    localPayload: localPayloadBefore,
-                    localMetadata: localState.metadata,
-                    remoteEnvelope: remote?.envelope,
-                    now: now()
-                )
+                let metadataProbe = try await client.fetchRemoteMetadata(config: config)
 
-                var nextETag = remote?.eTag
+                let remote: RemoteSnapshotResult?
+                let mergeResult: SyncMergeResult
+                var remoteExisted = false
+                var expectedETag: String?
+                var observedRevision: String?
+
+                switch metadataProbe {
+                case .notFound:
+                    remote = nil
+                    mergeResult = SyncMergeEngine.merge(
+                        localPayload: localPayloadBefore,
+                        localMetadata: localState.metadata,
+                        remoteEnvelope: nil,
+                        now: now()
+                    )
+                case .exists(let revision, let httpETag)
+                    where revision == localState.lastRemoteRevision
+                    && localState.lastKnownPayload != nil:
+                    // Remote snapshot has not changed since our last sync; skip downloading it.
+                    remote = nil
+                    remoteExisted = true
+                    expectedETag = httpETag ?? localState.lastRemoteETag
+                    observedRevision = revision
+                    let hasLocalChanges = localPayloadBefore != localState.lastKnownPayload
+                    mergeResult = SyncMergeResult(
+                        mergedPayload: localPayloadBefore,
+                        mergedMetadata: localState.metadata,
+                        shouldApplyToLocal: false,
+                        shouldUploadRemote: hasLocalChanges
+                    )
+                case .exists(let revision, _):
+                    observedRevision = revision
+                    remote = try await client.fetchSnapshot(config: config)
+                    remoteExisted = remote != nil
+                    expectedETag = remote?.eTag
+                    mergeResult = SyncMergeEngine.merge(
+                        localPayload: localPayloadBefore,
+                        localMetadata: localState.metadata,
+                        remoteEnvelope: remote?.envelope,
+                        now: now()
+                    )
+                case .unsupported:
+                    remote = try await client.fetchSnapshot(config: config)
+                    remoteExisted = remote != nil
+                    expectedETag = remote?.eTag
+                    observedRevision = remote?.eTag
+                    mergeResult = SyncMergeEngine.merge(
+                        localPayload: localPayloadBefore,
+                        localMetadata: localState.metadata,
+                        remoteEnvelope: remote?.envelope,
+                        now: now()
+                    )
+                }
+
+                var nextETag = expectedETag
+                var nextRevision = observedRevision
                 if mergeResult.shouldUploadRemote {
                     let envelope = SyncEnvelope(
                         updatedAt: now(),
@@ -371,10 +420,17 @@ final class WebDAVSyncService: ObservableObject {
                     )
                     nextETag = try await client.uploadSnapshot(
                         envelope,
-                        expectedETag: remote?.eTag,
-                        remoteExisted: remote != nil,
+                        expectedETag: expectedETag,
+                        remoteExisted: remoteExisted,
                         config: config
                     )
+                    if let nextETag, !nextETag.isEmpty {
+                        nextRevision = nextETag
+                    } else if case .exists(let postUploadRevision, _) = try? await client.fetchRemoteMetadata(config: config) {
+                        nextRevision = postUploadRevision
+                    } else {
+                        nextRevision = nil
+                    }
                 }
 
                 // Re-check whether local edits occurred while the network calls were in flight.
@@ -403,6 +459,7 @@ final class WebDAVSyncService: ObservableObject {
                 localState.metadata = mergeResult.mergedMetadata
                 localState.lastSyncedAt = completedAt
                 localState.lastRemoteETag = nextETag
+                localState.lastRemoteRevision = nextRevision
                 try stateStore.save(localState)
 
                 lastSyncedAt = completedAt
